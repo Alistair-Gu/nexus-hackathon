@@ -1,0 +1,22 @@
+Here are the options and choices from the outline:
+
+Orchestrator language: 
+  Python
+  TypeScript (Node)
+Lean 4 integration: 
+  Metaprogramming API or Language Server Protocol (LSP); 
+  persistent REPL wrapper vs. running `lake env lean` directly
+  
+Frontend / interface: 
+  VS Code extension (side-by-side with Lean InfoView)
+  web app (three-pane layout)
+  CLI tool (for an early MVP)
+
+Human-readable input format:
+  Markdown/LaTeX
+  plain-English proofs
+
+Lean → Human detail modes:**
+  Concise (high-level proof sketch)
+  Standard (textbook proof)
+  Annotated (with exact Lean types and intermediate goals)
