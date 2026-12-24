@@ -1,0 +1,222 @@
+"""Editable User Proof-Style Memory (profile JSON loader, validator, and CLI)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_PROFILE_PATH = Path("output/style/profile.json")
+
+ALLOWED_EXPOSITION_ORDER = ("match_lean", "forward", "backward")
+ALLOWED_LAYOUT = ("flowing_paragraphs", "numbered_steps", "structured_bullets")
+ALLOWED_SIGNPOSTING = ("explicit", "minimal")
+ALLOWED_BASE_CASE = ("explicit_label", "inline")
+
+DEFAULT_PHRASING: dict[str, str] = {
+    "introduce_variable": "Let",
+    "introduce_assumption": "Assume",
+    "introduce_goal": "It suffices to show",
+    "induction": "We proceed by induction on",
+    "cases": "We consider cases on",
+    "contradiction": "This gives a contradiction",
+    "reflexivity": "This holds by reflexivity",
+    "simplification": "Simplifying yields",
+    "intermediate_claim": "We claim that",
+}
+
+
+@dataclass
+class StyleProfile:
+    exposition_order: str = "match_lean"
+    layout: str = "flowing_paragraphs"
+    lemma_signposting: str = "explicit"
+    base_case_style: str = "explicit_label"
+    phrasing: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_PHRASING))
+    custom_notes: list[str] = field(default_factory=list)
+
+    def validate(self) -> None:
+        if self.exposition_order not in ALLOWED_EXPOSITION_ORDER:
+            raise ValueError(
+                f"exposition_order must be one of {ALLOWED_EXPOSITION_ORDER}, got {self.exposition_order!r}"
+            )
+        if self.layout not in ALLOWED_LAYOUT:
+            raise ValueError(
+                f"layout must be one of {ALLOWED_LAYOUT}, got {self.layout!r}"
+            )
+        if self.lemma_signposting not in ALLOWED_SIGNPOSTING:
+            raise ValueError(
+                f"lemma_signposting must be one of {ALLOWED_SIGNPOSTING}, got {self.lemma_signposting!r}"
+            )
+        if self.base_case_style not in ALLOWED_BASE_CASE:
+            raise ValueError(
+                f"base_case_style must be one of {ALLOWED_BASE_CASE}, got {self.base_case_style!r}"
+            )
+        if not isinstance(self.phrasing, dict):
+            raise ValueError("phrasing must be a JSON object mapping keys to strings.")
+        for k, v in self.phrasing.items():
+            if not isinstance(k, str) or not isinstance(v, str) or not v.strip():
+                raise ValueError(f"phrasing entry {k!r}: {v!r} must be non-empty strings.")
+        if not isinstance(self.custom_notes, list) or not all(
+            isinstance(n, str) for n in self.custom_notes
+        ):
+            raise ValueError("custom_notes must be a list of strings.")
+
+
+def default_profile() -> StyleProfile:
+    return StyleProfile()
+
+
+def load_profile(path: Path = DEFAULT_PROFILE_PATH, create_if_missing: bool = True) -> StyleProfile:
+    """Load and validate a StyleProfile JSON file, optionally initializing defaults."""
+    if not path.exists():
+        profile = default_profile()
+        if create_if_missing:
+            save_profile(profile, path)
+        return profile
+
+    raw: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    merged_phrasing = dict(DEFAULT_PHRASING)
+    if isinstance(raw.get("phrasing"), dict):
+        merged_phrasing.update(raw["phrasing"])
+
+    profile = StyleProfile(
+        exposition_order=str(raw.get("exposition_order", "match_lean")),
+        layout=str(raw.get("layout", "flowing_paragraphs")),
+        lemma_signposting=str(raw.get("lemma_signposting", "explicit")),
+        base_case_style=str(raw.get("base_case_style", "explicit_label")),
+        phrasing=merged_phrasing,
+        custom_notes=list(raw.get("custom_notes", [])),
+    )
+    profile.validate()
+    return profile
+
+
+def save_profile(profile: StyleProfile, path: Path = DEFAULT_PROFILE_PATH) -> Path:
+    profile.validate()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(profile), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def apply_rule_override(profile: StyleProfile, rule: str) -> StyleProfile:
+    """Apply a single `key=value` override (supports `phrasing.<key>=<value>`)."""
+    if "=" not in rule:
+        raise ValueError(f"Expected KEY=VALUE, got {rule!r}")
+    key, value = (part.strip() for part in rule.split("=", 1))
+    if not key or not value:
+        raise ValueError(f"Both key and value must be non-empty in {rule!r}")
+
+    if key.startswith("phrasing."):
+        p_key = key.split(".", 1)[1].strip()
+        if not p_key:
+            raise ValueError(f"Empty phrasing key in {rule!r}")
+        profile.phrasing[p_key] = value
+    elif key == "exposition_order":
+        profile.exposition_order = value
+    elif key == "layout":
+        profile.layout = value
+    elif key == "lemma_signposting":
+        profile.lemma_signposting = value
+    elif key == "base_case_style":
+        profile.base_case_style = value
+    else:
+        raise ValueError(
+            f"Unknown rule {key!r}. Use exposition_order, layout, "
+            "lemma_signposting, base_case_style, or phrasing.<name>."
+        )
+
+    profile.validate()
+    return profile
+
+
+def format_style_instructions(profile: StyleProfile) -> str:
+    """Render concise prompt instructions for src/refiner.py (fidelity always wins)."""
+    lines = [
+        "Apply the following user proof-style preferences ONLY for tone, layout, and wording.",
+        "Do NOT drop hypotheses, weaken quantifiers, hide `sorry`/axioms, or add unverified claims.",
+        f"- Exposition order: {profile.exposition_order}",
+        f"- Layout: {profile.layout}",
+        f"- Lemma/step signposting: {profile.lemma_signposting}",
+        f"- Base-case handling: {profile.base_case_style}",
+        "- Preferred phrasing:",
+    ]
+    for k, v in profile.phrasing.items():
+        lines.append(f"  - {k}: \"{v}\"")
+    if profile.custom_notes:
+        lines.append("- Additional user notes:")
+        for note in profile.custom_notes:
+            lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Inspect or edit the User Proof-Style Memory profile."
+    )
+    parser.add_argument(
+        "--style",
+        type=Path,
+        default=DEFAULT_PROFILE_PATH,
+        help=f"Path to style profile JSON (default: {DEFAULT_PROFILE_PATH}).",
+    )
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Update a rule (repeatable), e.g. --set layout=numbered_steps --set phrasing.introduce_variable=Fix",
+    )
+    parser.add_argument(
+        "--add-note",
+        action="append",
+        default=[],
+        help="Append a free-text style preference note (repeatable).",
+    )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Reset the profile to default rules.",
+    )
+    parser.add_argument(
+        "--prompt",
+        action="store_true",
+        help="Print the rendered prompt instruction block for refiner.py.",
+    )
+    args = parser.parse_args()
+
+    try:
+        profile = default_profile() if args.reset else load_profile(args.style, create_if_missing=True)
+        changed = args.reset
+
+        for rule in args.overrides:
+            apply_rule_override(profile, rule)
+            changed = True
+
+        for note in args.add_note:
+            note_clean = note.strip()
+            if note_clean and note_clean not in profile.custom_notes:
+                profile.custom_notes.append(note_clean)
+                changed = True
+
+        if changed:
+            save_profile(profile, args.style)
+            print(f"Saved style profile to {args.style}")
+
+        if args.prompt:
+            print(format_style_instructions(profile))
+        elif not changed:
+            print(json.dumps(asdict(profile), indent=2, ensure_ascii=False))
+    except ValueError as exc:
+        print(f"Style profile error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
