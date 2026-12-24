@@ -61,6 +61,58 @@ def _run_extractor(extract_bin: Path, lean_file: Path) -> dict:
             f"Extractor did not emit valid JSON: {exc}\nRaw stdout:\n{proc.stdout[:500]}"
         ) from exc
 
+def _detect_lake_root(lean_file: Path) -> Path | None:
+    """Walk upward from lean_file to find the nearest Lake project root."""
+    current = lean_file.resolve().parent
+    for parent in (current, *current.parents):
+        if (parent / "lakefile.lean").exists() or (parent / "lakefile.toml").exists():
+            return parent
+    return None
+
+
+def _run_extractor(
+    extract_bin: Path,
+    lean_file: Path,
+    project_dir: Path | None = None,
+) -> dict:
+    if not extract_bin.exists():
+        raise FileNotFoundError(
+            f"Lean extractor binary not found at `{extract_bin}`. "
+            "Run `lake build` inside `lean_extractor/` first."
+        )
+    if not lean_file.exists():
+        raise FileNotFoundError(f"Lean file not found: `{lean_file}`")
+
+    abs_bin = extract_bin.resolve()
+    abs_file = lean_file.resolve()
+
+    if project_dir is not None:
+        if not project_dir.exists():
+            raise FileNotFoundError(f"Project directory not found: `{project_dir}`")
+        cmd = ["lake", "env", str(abs_bin), str(abs_file)]
+        cwd = str(project_dir.resolve())
+    else:
+        cmd = [str(abs_bin), str(abs_file)]
+        cwd = None
+
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Extractor failed (exit {proc.returncode}):\n{proc.stderr.strip() or proc.stdout.strip()}"
+        )
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Extractor did not emit valid JSON: {exc}\nRaw stdout:\n{proc.stdout[:500]}"
+        ) from exc
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(
@@ -102,14 +154,25 @@ def main() -> int:
         default=_default_extract_bin(),
         help="Path to the compiled Lean `extract` binary.",
     )
+    parser.add_argument(
+        "--project-dir",
+        type=Path,
+        default=None,
+        help="Target Lake project root (for Mathlib or local imports). Auto-detected if omitted.",
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
     stem = args.lean_file.stem
 
-    # 1. Extract raw InfoTree JSON from Lean 4.
+    # 1. Extract raw InfoTree JSON from Lean 4 (using target project's lake env when present).
     try:
-        raw_extract = _run_extractor(args.extract_bin, args.lean_file)
+        has_imports = any(
+            line.lstrip().startswith("import ")
+            for line in args.lean_file.read_text(encoding="utf-8").splitlines()
+        )
+        project_dir = args.project_dir or (_detect_lake_root(args.lean_file) if has_imports else None)
+        raw_extract = _run_extractor(args.extract_bin, args.lean_file, project_dir=project_dir)
     except (FileNotFoundError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
