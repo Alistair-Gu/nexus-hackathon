@@ -283,8 +283,7 @@ Keep these in mind when modifying `Extract.lean` or upgrading Lean:
 
 2. **Term-mode proof extraction:** Add support for term-mode theorems (`theorem foo : P := fun h => h`) that produce no `TacticInfo` nodes by extracting top-level `TermInfo` nodes or the elaborated proof term.
 
-3. **Project / Mathlib import support:** Allow running the compiled extractor under a target project's Lake environment (`lake env /path/to/extract <file.lean>`) so `LEAN_PATH` resolves external `.olean` files.
-
+3. **~~Project / Mathlib import support~~ *(Implemented)*:** `cli.py` now supports `--project-dir` plus automatic `import` + Lake root detection (`_detect_lake_root`), invoking `lake env <extract> <file.lean>` inside the target project directory when needed.
 4. **Persistent warm process / HTTP API:** Wrap `cli.py` (and eventually a Lean REPL worker) in a lightweight FastAPI server so the frontend can request:
 
    * `POST /api/translate` (run full pipeline)
