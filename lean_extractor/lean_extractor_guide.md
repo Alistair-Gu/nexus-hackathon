@@ -10,7 +10,7 @@ This guide documents the working **Phase 1 MVP** (`Lean 4 → Human Proof`) so b
 
 * **Python:** 3.10+ (zero third-party pip packages required; standard library only)
 
-* **Optional LLM API key:** `GEMINI_API_KEY` (default model `gemini-2.5-flash`) or `OPENAI_API_KEY` (default model `gpt-4o-mini`, customizable via `OPENAI_BASE_URL` and `OPENAI_MODEL`)
+* **Optional LLM configuration:** `GEMINI_API_KEY` (default model `gemini-2.5-flash`) or an OpenAI-compatible endpoint configured with `OPENAI_BASE_URL`, `OPENAI_MODEL`, and, when required, `OPENAI_API_KEY` (default OpenAI model: `gpt-4o-mini`)
 
 ### Build the Lean Extractor
 
@@ -33,6 +33,18 @@ python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
 ```bash
 export GEMINI_API_KEY="your-key"
 python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
+  --mode standard
+```
+
+For an OpenAI-compatible service, set its API base URL (including `/v1`) and model.
+`OPENAI_API_KEY` is optional for local services that do not require authentication:
+
+```bash
+export OPENAI_BASE_URL="http://localhost:8000/v1"
+export OPENAI_MODEL="your-model"
+# export OPENAI_API_KEY="your-key"  # only if the service requires it
+python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
+  --backend openai \
   --mode standard
 ```
 

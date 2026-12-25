@@ -96,24 +96,23 @@ def _post_json(url: str, headers: dict[str, str], body: dict[str, Any], timeout:
 
 
 def _call_openai_compat(system_prompt: str, user_prompt: str, model: str | None) -> str:
-    api_key = os.environ["OPENAI_API_KEY"]
-    base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     chosen_model = model or os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
     payload = {
         "model": chosen_model,
         "temperature": 0.1,
-        "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     resp = _post_json(
         f"{base_url}/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
+        headers=headers,
         body=payload,
     )
     return str(resp["choices"][0]["message"]["content"])
@@ -147,7 +146,7 @@ def _choose_backend(requested: str) -> str:
         return requested
     if os.environ.get("GEMINI_API_KEY"):
         return "gemini"
-    if os.environ.get("OPENAI_API_KEY"):
+    if os.environ.get("OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_BASE_URL", "").strip():
         return "openai"
     return "none"
 
@@ -251,7 +250,10 @@ def refine_proof(
     """Refine a LoweredProof dict; return (structured, markdown, report, used_fallback)."""
     chosen = _choose_backend(backend)
     if chosen == "none":
-        reason = "No LLM API key configured (set GEMINI_API_KEY or OPENAI_API_KEY to enable prose refinement)."
+        reason = (
+            "No LLM backend configured (set GEMINI_API_KEY or OPENAI_API_KEY, "
+            "or configure an OpenAI-compatible endpoint with OPENAI_BASE_URL)."
+        )
         structured, md = _build_deterministic_fallback(lowered_data, mode, reason)
         report = validate_output(lowered_data, structured, mode=mode)
         return structured, md, report, True
