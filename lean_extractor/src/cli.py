@@ -35,32 +35,6 @@ def _default_extract_bin() -> Path:
     return candidates[0]
 
 
-def _run_extractor(extract_bin: Path, lean_file: Path) -> dict:
-    if not extract_bin.exists():
-        raise FileNotFoundError(
-            f"Lean extractor binary not found at `{extract_bin}`. "
-            "Run `lake build` inside `lean_extractor/` first."
-        )
-    if not lean_file.exists():
-        raise FileNotFoundError(f"Lean file not found: `{lean_file}`")
-
-    proc = subprocess.run(
-        [str(extract_bin), str(lean_file)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"Extractor failed (exit {proc.returncode}):\n{proc.stderr.strip() or proc.stdout.strip()}"
-        )
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"Extractor did not emit valid JSON: {exc}\nRaw stdout:\n{proc.stdout[:500]}"
-        ) from exc
-
 def _detect_lake_root(lean_file: Path) -> Path | None:
     """Walk upward from lean_file to find the nearest Lake project root."""
     current = lean_file.resolve().parent
