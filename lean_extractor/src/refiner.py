@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.error
-import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -17,6 +15,12 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from llm_client import (  # noqa: E402
+    call_gemini as _call_gemini,
+    call_openai_compat as _call_openai_compat,
+    choose_backend as _choose_backend,
+    parse_llm_json as _parse_llm_json,
+)
 from lowerer import lower_proof_ir, render_markdown  # noqa: E402
 from style_memory import (  # noqa: E402
     DEFAULT_PROFILE_PATH,
@@ -86,84 +90,6 @@ def _build_prompt(
         user_parts.extend(["", retry_feedback])
 
     return system_prompt, "\n".join(user_parts)
-
-
-def _post_json(url: str, headers: dict[str, str], body: dict[str, Any], timeout: int = 60) -> dict[str, Any]:
-    data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def _call_openai_compat(system_prompt: str, user_prompt: str, model: str | None) -> str:
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
-    chosen_model = model or os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-    payload = {
-        "model": chosen_model,
-        "temperature": 0.1,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    resp = _post_json(
-        f"{base_url}/chat/completions",
-        headers=headers,
-        body=payload,
-    )
-    return str(resp["choices"][0]["message"]["content"])
-
-
-def _call_gemini(system_prompt: str, user_prompt: str, model: str | None) -> str:
-    api_key = os.environ["GEMINI_API_KEY"]
-    chosen_model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{chosen_model}:generateContent?key={api_key}"
-    )
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
-    }
-    resp = _post_json(
-        url,
-        headers={"Content-Type": "application/json"},
-        body=payload,
-    )
-    return str(resp["candidates"][0]["content"]["parts"][0]["text"])
-
-
-def _choose_backend(requested: str) -> str:
-    if requested != "auto":
-        return requested
-    if os.environ.get("GEMINI_API_KEY"):
-        return "gemini"
-    if os.environ.get("OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_BASE_URL", "").strip():
-        return "openai"
-    return "none"
-
-
-def _parse_llm_json(raw_text: str) -> dict[str, Any]:
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
-    data = json.loads(cleaned)
-    if not isinstance(data, dict):
-        raise ValueError("LLM output must be a JSON object.")
-    return data
 
 
 def _build_deterministic_fallback(lowered_data: dict[str, Any], mode: str, reason: str) -> tuple[dict[str, Any], str]:

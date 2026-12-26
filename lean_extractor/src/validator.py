@@ -31,6 +31,13 @@ QUANTIFIER_CHECKS: list[tuple[str, str, tuple[str, ...]]] = [
 
 SORRY_CUES = ("sorry", "admit", "open obligation", "incomplete", "unfinished", "placeholder")
 
+# Strong tactic-family prose claims -> tactic heads that must exist in that theorem's IR.
+TACTIC_CLAIM_CHECKS: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
+    ("induction", ("by induction", "proceed by induction", "mathematical induction"), ("induction",)),
+    ("reflexivity", ("by reflexivity", "holds by reflexivity"), ("rfl", "refl", "calc")),
+    ("contradiction", ("by contradiction", "yields a contradiction", "gives a contradiction"), ("contradiction", "exfalso", "absurd")),
+]
+
 
 @dataclass
 class Violation:
@@ -241,6 +248,37 @@ def validate_output(
                             severity="warning",
                             theorem_id=thm_id,
                             message=f"Theorem `{thm_name}` statement contains `{q_name}` marker, but no matching cue was found in prose.",
+                        )
+                    )
+
+        # 3e. Reject omitted theorems (e.g., term-mode theorems dropped by LLM).
+        if isinstance(refined, dict) and refined.get("theorems") is not None and thm_id and thm_id not in text_by_thm:
+            violations.append(
+                Violation(
+                    code="missing_theorem",
+                    severity="error",
+                    theorem_id=thm_id,
+                    message=f"Theorem `{thm_name}` (`{thm_id}`) is present in the IR but missing from the refined output.",
+                )
+            )
+
+        # 3f. Reject hallucinated strong tactic claims not backed by IR tactic heads.
+        if thm_id in text_by_thm:
+            ir_heads = {
+                str(st.get("tactic_head") or str(st.get("tactic", "")).split(" ", 1)[0]).strip().lower()
+                for st in local_steps.values()
+            }
+            for claim_name, prose_cues, allowed_heads in TACTIC_CLAIM_CHECKS:
+                if any(cue in thm_lower for cue in prose_cues) and not (ir_heads & set(allowed_heads)):
+                    violations.append(
+                        Violation(
+                            code="hallucinated_tactic",
+                            severity="error",
+                            theorem_id=thm_id,
+                            message=(
+                                f"Theorem `{thm_name}` prose claims `{claim_name}`, "
+                                f"but no matching tactic ({', '.join(allowed_heads)}) exists in its IR steps."
+                            ),
                         )
                     )
 

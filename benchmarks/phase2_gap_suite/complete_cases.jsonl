@@ -1,0 +1,4 @@
+{"id": "cmp_1", "text": "For all n : ℕ, n + 0 = n."}
+{"id": "cmp_2", "text": "For all x, y : ℤ, x + y = y + x."}
+{"id": "cmp_3", "text": "For all a, b : ℝ, assume b ≠ 0, then a / b * b = a."}
+{"id": "cmp_4", "text": "For all n : ℕ, n + 0 = n. Proof: Apply `Nat.add_zero`."}

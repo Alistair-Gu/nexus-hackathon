@@ -83,7 +83,14 @@ partial def getAxiomsFor (env : Environment) (declName : Name) : (Array String �
   let arr := found.toArray
   (arr.map Name.toString, found.contains ``sorryAx)
 
-/-- Summarize theorems/lemmas newly declared in the target file, with spans. -/
+/-- Map Lean BinderInfo to a stable JSON string label. -/
+def binderInfoLabel : BinderInfo → String
+  | .default        => "explicit"
+  | .implicit       => "implicit"
+  | .strictImplicit => "strict_implicit"
+  | .instImplicit   => "instance"
+
+/-- Summarize theorems/lemmas newly declared in the target file, with spans and structured binders. -/
 def extractTheorems (env : Environment) : IO (Array Json) := do
   let mut out : Array Json := #[]
   for (name, cinfo) in env.constants.map₂.toList do
@@ -93,25 +100,40 @@ def extractTheorems (env : Environment) : IO (Array Json) := do
         let ctx : Core.Context := { fileName := "<extract>", fileMap := default }
         let res ← ((do
           let fmt ← Meta.ppExpr ti.type
+          let (hyps, conclStr) ← Meta.forallTelescope ti.type fun xs body => do
+            let mut hArr : Array Json := #[]
+            for x in xs do
+              let ldecl ← x.fvarId!.getDecl
+              let tyFmt ← Meta.ppExpr ldecl.type
+              let hFields : List (String × Json) := [
+                ("name",        Json.str ldecl.userName.toString),
+                ("type",        Json.str tyFmt.pretty),
+                ("binder_info", Json.str (binderInfoLabel ldecl.binderInfo))
+              ]
+              hArr := hArr.push (Json.mkObj hFields)
+            let bFmt ← Meta.ppExpr body
+            return (hArr, bFmt.pretty)
           let ranges? ← Lean.findDeclarationRanges? name
-          return (fmt.pretty, ranges?)
+          return (fmt.pretty, hyps, conclStr, ranges?)
         ).run' {} {}).run ctx { env := env } |>.toIO'
-        let (tyStr, spanField) ← match res with
-          | .ok ((ty, some ranges), _) =>
+        let (tyStr, hypsArr, conclStr, spanField) ← match res with
+          | .ok ((ty, hyps, concl, some ranges), _) =>
               let sp := Json.mkObj [
                 ("start_line", ranges.range.pos.line),
                 ("start_col",  ranges.range.pos.column),
                 ("end_line",   ranges.range.endPos.line),
                 ("end_col",    ranges.range.endPos.column)
               ]
-              pure (ty, [("span", sp)])
-          | .ok ((ty, none), _) =>
-              pure (ty, [])
+              pure (ty, hyps, concl, [("span", sp)])
+          | .ok ((ty, hyps, concl, none), _) =>
+              pure (ty, hyps, concl, [])
           | .error err =>
-              pure (s!"<pp error: {← err.toMessageData.toString}>", [])
+              pure (s!"<pp error: {← err.toMessageData.toString}>", #[], "", [])
         let fields : List (String × Json) := [
           ("name",        Json.str name.toString),
           ("type",        Json.str tyStr),
+          ("hypotheses",  Json.arr hypsArr),
+          ("conclusion",  Json.str conclStr),
           ("axioms_used", Json.arr (axioms.map Json.str)),
           ("has_sorry",   Json.bool hasSorry)
         ] ++ spanField

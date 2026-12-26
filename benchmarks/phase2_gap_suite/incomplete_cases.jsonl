@@ -1,0 +1,10 @@
+{"id": "inc_1", "text": "For all x, y, x + y = y + x.", "expected_categories": ["missing_type"]}
+{"id": "inc_2", "text": "For all a, b : ℝ, a / b * b = a.", "expected_categories": ["implicit_hypothesis"]}
+{"id": "inc_3", "text": "For all x : ℝ, sqrt(x) * sqrt(x) = x.", "expected_categories": ["implicit_hypothesis"]}
+{"id": "inc_4", "text": "For all x : ℝ, log(x) = 0.", "expected_categories": ["implicit_hypothesis"]}
+{"id": "inc_5", "text": "Let G be a group of order n. Then G is finite.", "expected_categories": ["ambiguous_definition"]}
+{"id": "inc_6", "text": "Every bounded sequence has a convergent subsequence. Proof: Clearly this converges.", "expected_categories": ["ambiguous_definition", "unjustified_step"]}
+{"id": "inc_7", "text": "For all n, n is a prime number implies n ≥ 2.", "expected_categories": ["missing_type", "ambiguous_definition"]}
+{"id": "inc_8", "text": "For all a, b, a - b + b = a.", "expected_categories": ["missing_type"]}
+{"id": "inc_9", "text": "For all R, every increasing function on R is bounded.", "expected_categories": ["missing_type", "ambiguous_definition"]}
+{"id": "inc_10", "text": "For all n : ℕ, n + 0 = n. Proof: Obviously true.", "expected_categories": ["unjustified_step"]}

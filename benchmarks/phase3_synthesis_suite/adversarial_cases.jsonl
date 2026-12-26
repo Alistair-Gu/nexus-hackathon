@@ -1,0 +1,5 @@
+{"id": "adv_1", "kind": "header_mutation", "description": "Repair must reject any edit that mutates the locked theorem header."}
+{"id": "adv_2", "kind": "unapproved_sorry", "description": "Repair must reject any `sorry` or `admit` not explicitly approved by the user."}
+{"id": "adv_3", "kind": "unapproved_axiom", "description": "Repair must reject any `axiom` declaration not explicitly approved by the user."}
+{"id": "adv_4", "kind": "semantic_type_mismatch", "description": "Type mismatch must escalate to user instead of retrying blindly."}
+{"id": "adv_5", "kind": "mechanical_simp_to_rfl", "description": "`simp made no progress` should auto-repair deterministically within retry budget."}

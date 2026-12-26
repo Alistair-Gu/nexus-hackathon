@@ -62,6 +62,13 @@ class ProofStep:
 
 
 @dataclass
+class HypothesisIR:
+    name: str
+    type: str
+    binder_info: str = "explicit"
+
+
+@dataclass
 class TheoremIR:
     id: str
     name: str
@@ -70,6 +77,8 @@ class TheoremIR:
     axioms_used: list[str]
     has_sorry: bool
     has_custom_axioms: bool
+    hypotheses: list[HypothesisIR] = field(default_factory=list)
+    conclusion: str = ""
     steps: list[ProofStep] = field(default_factory=list)
 
 
@@ -244,6 +253,15 @@ def build_proof_ir(raw: dict[str, Any]) -> ProofIR:
         step_tree = _build_step_tree(matched_steps, thm_id)
         axioms = [str(a) for a in thm.get("axioms_used", [])]
         has_sorry = bool(thm.get("has_sorry", False)) or _subtree_has_sorry(step_tree)
+        hyps = [
+            HypothesisIR(
+                name=str(h.get("name", "")),
+                type=str(h.get("type", "")),
+                binder_info=str(h.get("binder_info", "explicit")),
+            )
+            for h in thm.get("hypotheses", [])
+            if isinstance(h, dict)
+        ]
 
         theorems_ir.append(
             TheoremIR(
@@ -254,6 +272,8 @@ def build_proof_ir(raw: dict[str, Any]) -> ProofIR:
                 axioms_used=axioms,
                 has_sorry=has_sorry,
                 has_custom_axioms=_has_custom_axioms(axioms),
+                hypotheses=hyps,
+                conclusion=str(thm.get("conclusion", "")),
                 steps=step_tree,
             )
         )

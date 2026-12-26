@@ -7,3 +7,7 @@ package «lean_extractor» where
 lean_exe «extract» where
   root := `Extract
   supportInterpreter := true
+
+lean_exe «env_index» where
+  root := `EnvIndex
+  supportInterpreter := true
