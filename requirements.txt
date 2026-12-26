@@ -1,18 +1,25 @@
 # ==============================================================================
-# Bidirectional Lean 4 <-> Human Proof Translator — Python Dependencies & Env
+# Bidirectional Lean 4 <-> Human Proof Translator — Dependencies & Environment
 # ==============================================================================
 #
 # Python version requirement:
-#   Python >= 3.10
+#   Python >= 3.9 (tested on Python 3.9.6 with SQLite 3.51.0 FTS5 enabled)
 #
 # Third-party pip dependencies:
-#   None. The entire pipeline (including HTTP LLM calls in refiner.py via
-#   `urllib.request` and `json`) uses only the Python standard library.
+#   None. All Phase 1, Phase 2, and Phase 3 modules use the Python standard
+#   library only:
+#     - `urllib.request`, `json`  (LLM HTTP client in `lean_extractor/src/llm_client.py`)
+#     - `sqlite3` with FTS5       (symbol index in `lean_extractor/src/env_resolver.py`)
+#     - `subprocess`, `threading` (Lean LSP client in `lean_extractor/src/lean_repl.py`)
+#     - `unittest`                (test suite in `tests/test_phase2_3.py`)
 #
 # External toolchain (non-pip):
 #   - Lean 4 toolchain: leanprover/lean4:v4.37.1 (managed via `elan` / `lake`)
+#     Pinned in: `lean_extractor/lean-toolchain` (symlinked at `lean-toolchain.txt`)
+#   - Build Lean executables (`extract` and `env_index`):
+#       cd lean_extractor && lake build
 #
-# Optional Environment Variables (used by `lean_extractor/src/refiner.py`):
+# Optional Environment Variables (used by `lean_extractor/src/llm_client.py`):
 #   1. Gemini backend (`--backend gemini`, or auto-selected if set):
 #      - GEMINI_API_KEY   (required for Gemini) Google Gemini API key
 #      - GEMINI_MODEL     (optional, default: gemini-2.5-flash)
@@ -20,8 +27,14 @@
 #   2. OpenAI-compatible backend (`--backend openai`, or auto-selected if set):
 #      - OPENAI_BASE_URL  (optional, default: https://api.openai.com/v1)
 #      - OPENAI_MODEL     (optional, default: gpt-4o-mini)
-#      - OPENAI_API_KEY   (optional for local servers without auth; required by OpenAI)
+#      - OPENAI_API_KEY   (optional for local servers without auth; required by OpenAI/proxies)
 #
 #   3. Offline / Deterministic mode:
 #      - Pass `--backend none` (no API keys or network access required).
+#
+# Notes:
+#   - `llm_client.py` sends a non-default `User-Agent` header
+#     (`lean-proof-translator/1.0`) to avoid Cloudflare 403/1010 blocks on
+#     OpenAI-compatible proxy endpoints.
+#   - Never commit real API keys to this repository.
 # ==============================================================================

@@ -1,19 +1,23 @@
-# Bidirectional Lean 4 ↔ Human Proof Translator 
+# Bidirectional Lean 4 ↔ Human Proof Translator
 
-# Phase 1
+An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a strict **no-silent-assumptions** constraint: missing types, implicit hypotheses, ambiguous definitions, and unjustified steps pause for user clarification instead of being guessed.
 
-A **Lean 4 → Human Proof** translation pipeline that extracts structured tactic states, spans, axioms, and open obligations from Lean 4 files, lowers them deterministically to an English outline, and optionally refines them into readable prose gated by a strict fidelity validator.
+- **Phase 1 (Lean 4 → Human):** Exact `InfoTree` extraction, structured theorem binders, deterministic Proof IR & lowering, editable User Proof-Style Memory, optional LLM prose refinement, and strict fidelity validation.
+- **Phase 2 (Human → Lean Skeleton):** Parses Markdown/LaTeX or plain-English proofs into `DraftIR`, runs deterministic gap detection, collects user clarifications via `formalize_cli.py`, and emits header-locked Lean 4 skeletons (`sorry` bodies).
+- **Phase 3 (Full Proof Synthesis & Repair Loop):** Cached SQLite FTS5 Mathlib/local declaration index (`EnvIndex.lean` + `env_resolver.py`), persistent warm Lean 4 LSP backend (`lake env lean --server`), body-only tactic synthesis, mechanical-vs-semantic error triage, and bounded repair enforcing header-lock & no-unapproved-`sorry`/axiom invariants.
 
 ---
 
 ## Features
 
-- **Exact InfoTree Extraction:** Extracts theorem declarations, types, source spans, axioms/`sorryAx`, diagnostics, and `TacticInfo` steps directly from Lean 4 (`v4.37.1`).
-- **Deterministic Proof IR & Lowering:** Builds a nested, span-indexed Proof IR and lowers tactics to literal English with zero LLM calls and zero hallucinations.
-- **LLM Prose Refinement (Optional):** Smooths outlines using **Gemini** (`gemini-2.5-flash`) or any **OpenAI-compatible** API, with automatic retry and deterministic fallback.
-- **Strict Fidelity Validation:** Gates every LLM output on traceability (`ir_refs`), `sorry`/axiom disclosure, binders, and quantifiers.
-- **User Proof-Style Memory:** Editable JSON profile (`output/style/profile.json`) controlling layout, exposition order, signposting, and phrasing.
-- **Mathlib & Multi-File Lake Support:** Automatically detects `import` lines and invokes `lake env` inside the target project's root directory.
+- **Exact InfoTree & Binder Extraction (`Extract.lean`):** Emits theorem declarations, elaborated types, structured `hypotheses[]` (`name`, `type`, `binder_info`), `conclusion`, source spans, axioms/`sorryAx`, diagnostics, and `TacticInfo` steps.
+- **"Ask, Don't Assume" Clarification Engine:** Deterministically blocks synthesis for `missing_type`, `implicit_hypothesis`, `ambiguous_definition`, `multiple_mathlib_matches`, `unjustified_step`, and escalated verification errors.
+- **Header-Lock & Fidelity Guardrails:**
+  - Phase 1 `validator.py` rejects unknown IR refs, hidden `sorry`/custom axioms, dropped binders, omitted theorems (`missing_theorem`), and hallucinated tactic claims (`hallucinated_tactic`), falling back deterministically to the lowered outline.
+  - Phase 3 `repair_loop.py` rejects any edit that mutates locked theorem headers or introduces unapproved `sorry`/`admit`/`axiom`.
+- **Warm Lean 4 LSP & Mathlib Support:** Auto-detects Lake project roots (`lakefile.lean` / `lakefile.toml`) for `lake env`, supports persistent `lake env lean --server` LSP verification (with cold `lake env lean --json` fallback), and indexes declarations into cached SQLite FTS5.
+- **User Proof-Style Memory:** Editable JSON profile (`output/style/profile.json`) controlling layout, exposition order, signposting, base-case handling, and phrasing.
+- **Zero Third-Party Python Dependencies:** Uses Python standard library only (`urllib.request`, `sqlite3` FTS5, `json`, `unittest`).
 
 ---
 
@@ -21,13 +25,13 @@ A **Lean 4 → Human Proof** translation pipeline that extracts structured tacti
 
 ### Prerequisites
 
-- **Lean 4 toolchain:** `leanprover/lean4:v4.37.1` (managed via `elan`)
-- **Python:** 3.10+ (standard library only; no third-party pip packages required)
+- **Lean 4 toolchain:** `leanprover/lean4:v4.37.1` (managed via `elan`; pinned in `lean_extractor/lean-toolchain`, with `lean-toolchain.txt` symlinked for compatibility)
+- **Python:** `3.9+` (stdlib only, SQLite FTS5 enabled)
 - **Optional LLM config:**
-  - `GEMINI_API_KEY` (default model: `gemini-2.5-flash`)
-  - Or an OpenAI-compatible endpoint: `OPENAI_BASE_URL`, `OPENAI_MODEL`, and (if required) `OPENAI_API_KEY` (default model: `gpt-4o-mini`)
+  - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`)
+  - **OpenAI-compatible endpoint:** `OPENAI_BASE_URL`, `OPENAI_MODEL` (default `gpt-4o-mini`), and `OPENAI_API_KEY`
 
-### 1. Build the Lean Extractor
+### 1. Build Lean Executables (`extract` & `env_index`)
 
 ```bash
 cd lean_extractor
@@ -35,7 +39,7 @@ lake build
 cd ..
 ```
 
-### 2. Run End-to-End
+### 2. Phase 1 — Lean 4 → Human Proof
 
 **Offline / Deterministic Fallback:**
 ```bash
@@ -44,111 +48,126 @@ python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
   --backend none
 ```
 
-**With Gemini Prose Refinement:**
+**With OpenAI-Compatible API (or Gemini if `GEMINI_API_KEY` is set):**
 ```bash
-export GEMINI_API_KEY="your-key"
-python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
-  --mode standard
-```
-
-**With an OpenAI-Compatible Endpoint:**
-```bash
-export OPENAI_BASE_URL="http://localhost:8000/v1"
-export OPENAI_MODEL="your-model"
-# export OPENAI_API_KEY="your-key"  # only if required
-python3 lean_extractor/src/cli.py lean_extractor/examples/Demo.lean \
+export OPENAI_BASE_URL="https://api.openai-next.com/v1"
+export OPENAI_API_KEY="your-key"
+export OPENAI_MODEL="gpt-4o-mini"
+python3 lean_extractor/src/cli.py lean_extractor/examples/01_logic.lean \
   --backend openai \
   --mode standard
 ```
 
-**Supported modes:** `concise`, `standard`, `annotated`
+**Supported modes:** `concise`, `standard`, `annotated`.  
+For Mathlib / multi-file Lake projects, `cli.py` auto-detects imports and runs inside the project root via `lake env` (or pass `--project-dir /path/to/project`).
 
-### 3. Run on a Mathlib or Multi-File Lake Project
+### 3. Phase 2 & 3 — Human Proof / LaTeX → Lean 4
 
-`cli.py` automatically detects `import` lines and walks upward to find the nearest `lakefile.lean` / `lakefile.toml`:
-
+**Interactive skeleton synthesis (Phase 2 default):**
 ```bash
-# Auto-detect project root
-python3 lean_extractor/src/cli.py /path/to/my_mathlib_project/MyProof.lean \
-  --mode standard
-
-# Specify project root explicitly
-python3 lean_extractor/src/cli.py /path/to/my_mathlib_project/MyProof.lean \
-  --project-dir /path/to/my_mathlib_project \
-  --mode standard
+python3 lean_extractor/src/formalize_cli.py \
+  --text "For all x, y, x + y = y + x." \
+  --lean-backend lsp
 ```
 
-> **Note:** Lean `.olean` files are strictly version-matched. Ensure `lean_extractor/lean-toolchain` matches the target project's Lean version.
+**Non-interactive pause & resume (useful for UI / CI):**
+```bash
+# Step 1: Parses input, detects gaps, saves session JSON, exits with code 3
+python3 lean_extractor/src/formalize_cli.py my_proof.tex \
+  --no-interactive \
+  --backend openai
+
+# Step 2: Resume with user answers JSON, emit verified skeleton
+python3 lean_extractor/src/formalize_cli.py \
+  --resume <session_id> \
+  --answers answers.json \
+  --lean-backend lsp
+```
+
+**Full proof body synthesis & repair loop (Phase 3):**
+```bash
+python3 lean_extractor/src/formalize_cli.py my_proof.tex \
+  --full \
+  --lean-backend lsp \
+  --env-index output/env_index/project.sqlite \
+  --project-dir /path/to/lake_project
+```
+
+**Exit codes for `formalize_cli.py`:**
+- `0` — Complete (`HEADER_VERIFIED` in skeleton mode or `COMPLETE` in `--full` mode)
+- `3` — Paused (`AWAITING_USER_CLARIFICATION`; session saved under `output/sessions/<session_id>.json`)
+- `1` — Error (missing file, parse/verification error, or invalid arguments)
+
+### 4. Run Unit & Benchmark Tests (No Lean or API Key Required)
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ---
 
 ## Project Layout
 
 ```text
-lean_extractor/
-├── lean-toolchain          # Pinned Lean 4 version (v4.37.1)
-├── lakefile.lean           # Lake manifest (supportInterpreter := true)
-├── Extract.lean            # Lean 4 InfoTree + axiom/sorry/span extractor
-├── examples/
-│   └── Demo.lean           # Sample self-contained file (induction + sorry)
-└── src/
-    ├── ir_builder.py       # Raw extractor JSON -> nested Proof IR JSON
-    ├── lowerer.py          # Deterministic Proof IR -> literal English outline
-    ├── style_memory.py     # Editable User Proof-Style Memory profile & CLI
-    ├── validator.py        # Deterministic fidelity checker (gatekeeper)
-    ├── refiner.py          # LLM prose refinement + retry + fallback
-    └── cli.py              # Single-command runner (+ Lake/Mathlib support)
+.
+├── README.md
+├── FRONTEND_HANDOFF.md           # Full JSON contracts & UI integration guide
+├── requirements.txt              # Python/Lean prerequisites & env vars (zero pip deps)
+├── benchmarks/
+│   ├── phase2_gap_suite/         # Incomplete & complete statement benchmarks
+│   └── phase3_synthesis_suite/   # Adversarial anti-cheat & triage cases
+├── tests/
+│   └── test_phase2_3.py          # Phase 1 regression + Phase 2/3 test suite (11 tests)
+└── lean_extractor/
+    ├── lean-toolchain            # Pinned Lean 4 version (v4.37.1)
+    ├── lean-toolchain.txt        # Symlink -> lean-toolchain
+    ├── lakefile.lean             # Builds `extract` and `env_index`
+    ├── Extract.lean              # InfoTree, structured binders, axioms/sorry, spans
+    ├── EnvIndex.lean             # Declaration JSONL dumper for Mathlib/local indexing
+    ├── lean_extractor_guide.md   # Phase 1 technical & Lean v4.37.1 gotchas
+    ├── examples/                 # Demo.lean + 01..05 Lean example files
+    └── src/
+        ├── llm_client.py         # Shared Gemini / OpenAI-compatible HTTP client
+        ├── lean_runner.py        # Shared `extract` runner & cold Lean JSON backend
+        ├── lean_repl.py          # Persistent `lake env lean --server` LSP backend
+        ├── ir_builder.py         # Raw extractor JSON -> nested Proof IR
+        ├── lowerer.py            # Deterministic Proof IR -> English outline
+        ├── style_memory.py       # Editable User Proof-Style Memory profile & CLI
+        ├── validator.py          # Fidelity, missing-theorem & hallucination gatekeeper
+        ├── refiner.py            # LLM prose refiner + retry + fallback
+        ├── cli.py                # Phase 1 CLI (Lean -> Human)
+        ├── draft_ir.py           # Phase 2/3 schemas & ClarificationSession state
+        ├── human_parser.py       # LaTeX/Markdown/English -> DraftIR extractor
+        ├── gap_detector.py       # Deterministic gap checker & unbound-var guard
+        ├── clarification_engine.py # Patch application, history & re-check loop
+        ├── skeleton_synthesizer.py # Deterministic header + sorry skeleton builder
+        ├── env_resolver.py       # Cached SQLite FTS5 index & ambiguity detector
+        ├── error_triage.py       # Mechanical vs. semantic diagnostic classifier
+        ├── proof_synthesizer.py  # Body-only tactic synthesis (respects header lock)
+        ├── repair_loop.py        # Bounded repair + header-lock & placeholder audits
+        └── formalize_cli.py      # Phase 2/3 CLI (Human -> Lean)
 ```
 
 ---
 
 ## Generated Output Structure
 
-Running `cli.py` writes each stage to its own folder under `output/` (configurable with `--out-root`):
-
 ```text
 output/
-├── ir/<stem>.ir.json                 # Nested, span-indexed Proof IR
-├── lowered/<stem>.lowered.json       # Deterministic English lowering (structured)
-├── lowered/<stem>.lowered.md         # Deterministic English lowering (preview)
-├── style/profile.json                # Editable User Proof-Style Memory
-├── refined/<stem>.<mode>.json        # Final prose blocks + ir_refs + validation
-├── refined/<stem>.<mode>.md          # Final human-readable Markdown proof
-└── validation/<stem>.validation.json # Fidelity validator report
+├── ir/<stem>.ir.json                  # Phase 1: nested, span-indexed Proof IR
+├── lowered/<stem>.lowered.{json,md}   # Phase 1: deterministic English lowering
+├── style/profile.json                 # Editable User Proof-Style Memory
+├── refined/<stem>.<mode>.{json,md}    # Phase 1: final prose + ir_refs + validation
+├── validation/<stem>.validation.json  # Phase 1: fidelity validator report
+├── formalize/                         # Phase 2/3: .draft.json, .skeleton.lean, .proof.lean
+├── sessions/<session_id>.json         # Phase 2/3: resumable ClarificationSession state
+└── env_index/<cache>.sqlite           # Phase 3: cached SQLite FTS5 declaration index
 ```
-
----
-
-## Architecture & Pipeline
-
-1. **`Extract.lean`** — Elaborates the `.lean` file with InfoTree recording enabled, outputting theorem declarations, types, spans, axioms/`sorryAx`, diagnostics, and flat `TacticInfo` steps.
-2. **`ir_builder.py`** — Deduplicates overlapping InfoTree nodes, filters no-op steps, nests steps by source-span containment, and assigns stable IDs (`thm_1`, `thm_1.s1`, `thm_1.s1.1`, ...).
-3. **`lowerer.py`** — Rule-based tactic-head lowering to English. Unknown tactics are never dropped, and `sorry`/`admit` are flagged as `[OPEN OBLIGATION]`.
-4. **`style_memory.py`** — Loads and validates `output/style/profile.json` (`exposition_order`, `layout`, `lemma_signposting`, `base_case_style`, `phrasing`).
-5. **`refiner.py` ↔ `validator.py`** — Calls the configured LLM (or falls back deterministically), validates fidelity, retries once on failure with targeted feedback, and falls back to the lowered outline if still invalid.
-
----
-
-## Key JSON Contracts (Frontend Integration)
-
-- **Proof IR (`output/ir/<stem>.ir.json`):** Maps `step_id -> { span, tactic, goals_before, goals_after, has_sorry }` using 1-indexed spans for editor highlighting and inline `diagnostics[]`.
-- **Style Profile (`output/style/profile.json`):**
-  - `exposition_order`: `"match_lean"` | `"forward"` | `"backward"`
-  - `layout`: `"flowing_paragraphs"` | `"numbered_steps"` | `"structured_bullets"`
-  - `lemma_signposting`: `"explicit"` | `"minimal"`
-  - `base_case_style`: `"explicit_label"` | `"inline"`
-- **Refined Output (`output/refined/<stem>.<mode>.json`):** Provides `refined.theorems[].blocks[]` (with `text` and `ir_refs`), `used_fallback`, `warnings[]`, and the full `validation` report.
-
----
-
-## Core Guardrails
-
-- **Never hide `sorry`, `admit`, or custom axioms:** Every mode (including `concise`) and UI view must surface them prominently.
-- **Fidelity beats style:** `validator.py` gates all LLM output and falls back deterministically on failure.
-- **No regex-only Lean parsing:** All types, goals, and spans come from Lean 4's `InfoTree` and `Environment`.
 
 ---
 
 ## Further Reading
 
-See `lean_extractor_guide.md` for full JSON schema examples, Lean 4 `v4.37.1` implementation gotchas, UI layout recommendations, and the Phase 1 contributor roadmap.
+- **[FRONTEND_HANDOFF.md](FRONTEND_HANDOFF.md)** — UI layout, session state machine, exit codes, and complete JSON contracts for frontend integration.
+- **[lean_extractor/lean_extractor_guide.md](lean_extractor/lean_extractor_guide.md)** — Lean 4 `v4.37.1` implementation notes and Phase 1 gotchas.
+- **[lean_proof_translator_outline.md](lean_proof_translator_outline.md)** — High-level program design outline.
