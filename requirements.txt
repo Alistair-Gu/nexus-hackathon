@@ -1,0 +1,27 @@
+# ==============================================================================
+# Bidirectional Lean 4 <-> Human Proof Translator — Python Dependencies & Env
+# ==============================================================================
+#
+# Python version requirement:
+#   Python >= 3.10
+#
+# Third-party pip dependencies:
+#   None. The entire pipeline (including HTTP LLM calls in refiner.py via
+#   `urllib.request` and `json`) uses only the Python standard library.
+#
+# External toolchain (non-pip):
+#   - Lean 4 toolchain: leanprover/lean4:v4.37.1 (managed via `elan` / `lake`)
+#
+# Optional Environment Variables (used by `lean_extractor/src/refiner.py`):
+#   1. Gemini backend (`--backend gemini`, or auto-selected if set):
+#      - GEMINI_API_KEY   (required for Gemini) Google Gemini API key
+#      - GEMINI_MODEL     (optional, default: gemini-2.5-flash)
+#
+#   2. OpenAI-compatible backend (`--backend openai`, or auto-selected if set):
+#      - OPENAI_BASE_URL  (optional, default: https://api.openai.com/v1)
+#      - OPENAI_MODEL     (optional, default: gpt-4o-mini)
+#      - OPENAI_API_KEY   (optional for local servers without auth; required by OpenAI)
+#
+#   3. Offline / Deterministic mode:
+#      - Pass `--backend none` (no API keys or network access required).
+# ==============================================================================
