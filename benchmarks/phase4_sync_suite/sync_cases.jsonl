@@ -1,0 +1,7 @@
+{"id": "sync_1", "kind": "cosmetic_edit", "description": "Whitespace/comment edit in Lean must shift spans only with 0 LLM calls and 0 theorem updates."}
+{"id": "sync_2", "kind": "single_theorem_body_edit", "description": "Editing 1 theorem in a 3-theorem file must skip the other 2 and preserve untouched comments byte-for-byte."}
+{"id": "sync_3", "kind": "sorry_and_axiom_drift", "description": "Introducing `sorry` or a custom axiom during an edit must emit `sorry_introduced` / `custom_axiom_introduced` alerts."}
+{"id": "sync_4", "kind": "three_way_conflict", "description": "Modifying the same theorem on both sides since last sync must pause in `conflict` status with zero silent overwrite."}
+{"id": "sync_5", "kind": "targeted_gap_and_stale_invalidation", "description": "Editing `a / b` to `a / c` must invalidate stale `hb` and raise a fresh `implicit_hypothesis` gap for `c`."}
+{"id": "sync_6", "kind": "opt_in_style_suggestion", "description": "Replacing `Let ` with `Fix ` must queue a pending suggestion in `style_suggestions[]` without mutating `profile.json`."}
+{"id": "sync_7", "kind": "optimistic_concurrency_409", "description": "Submitting an edit with a stale `expected_sync_version` to `/api/sync/{id}/edit` must return HTTP 409."}

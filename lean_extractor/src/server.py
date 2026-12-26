@@ -1,0 +1,490 @@
+"""Zero-dependency HTTP API server (Python stdlib `ThreadingHTTPServer`) for Phase 1–4.
+
+Implements all routes documented in `FRONTEND_HANDOFF.md` plus Phase 4 `/api/sync/*`
+endpoints with CORS headers and `sync_version` optimistic concurrency (`409 Conflict`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import uuid
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from clarification_engine import apply_answer, refresh_gaps  # noqa: E402
+from draft_ir import ClarificationSession, utc_now_iso  # noqa: E402
+from env_resolver import EnvResolver  # noqa: E402
+from human_parser import parse_human_proof  # noqa: E402
+from lean_runner import ColdLeanBackend, LeanBackend  # noqa: E402
+from refiner import refine_proof  # noqa: E402
+from repair_loop import run_synthesis_and_repair  # noqa: E402
+from skeleton_synthesizer import SynthesisBlockedError, synthesize_skeleton, verify_skeleton  # noqa: E402
+from style_memory import (  # noqa: E402
+    DEFAULT_PROFILE_PATH,
+    StyleProfile,
+    apply_rule_override,
+    load_profile,
+    save_profile,
+)
+from sync_engine import (  # noqa: E402
+    apply_human_edit,
+    apply_lean_edit,
+    init_workspace,
+    resolve_conflict,
+    resolve_sync_gap,
+    rollback_workspace,
+    roundtrip_check,
+)
+from sync_ir import SyncWorkspace  # noqa: E402
+
+
+class AppContext:
+    def __init__(
+        self,
+        out_root: Path = Path("output"),
+        style_path: Path = DEFAULT_PROFILE_PATH,
+        env_index_path: Path | None = None,
+        default_llm_backend: str = "auto",
+        lean_backend: LeanBackend | None = None,
+    ) -> None:
+        self.out_root = Path(out_root)
+        self.style_path = Path(style_path)
+        self.env_resolver = EnvResolver(db_path=env_index_path) if env_index_path else None
+        self.default_llm_backend = default_llm_backend
+        self.lean_backend = lean_backend or ColdLeanBackend()
+
+    def session_file(self, session_id: str) -> Path:
+        return self.out_root / "sessions" / f"{session_id}.json"
+
+    def workspace_file(self, workspace_id: str) -> Path:
+        return self.out_root / "sync" / f"{workspace_id}.json"
+
+    def load_style(self) -> StyleProfile:
+        return load_profile(self.style_path, create_if_missing=True)
+
+
+def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
+    class TranslatorHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8")
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError("Request JSON body must be an object.")
+            return data
+
+        def do_OPTIONS(self) -> None:  # noqa: N802
+            self._send_json(200, {"ok": True})
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/")
+            qs = parse_qs(parsed.query)
+
+            if path == "/api/health":
+                self._send_json(200, {"status": "ok", "version": "phase4"})
+                return
+
+            if path == "/api/style":
+                self._send_json(200, asdict(ctx.load_style()))
+                return
+
+            if path == "/api/env/search":
+                q = (qs.get("q") or [""])[0]
+                limit = int((qs.get("limit") or ["8"])[0])
+                if ctx.env_resolver is None:
+                    self._send_json(200, {"query": q, "results": [], "note": "No env_index configured."})
+                    return
+                self._send_json(200, {"query": q, "results": ctx.env_resolver.search(q, limit=limit)})
+                return
+
+            m = re.match(r"^/api/sync/([^/]+)$", path)
+            if m:
+                ws_path = ctx.workspace_file(m.group(1))
+                if not ws_path.exists():
+                    self._send_json(404, {"error": f"Workspace `{m.group(1)}` not found."})
+                    return
+                ws = SyncWorkspace.load(ws_path)
+                self._send_json(200, ws.to_dict())
+                return
+
+            m_rt = re.match(r"^/api/sync/([^/]+)/roundtrip$", path)
+            if m_rt:
+                ws_path = ctx.workspace_file(m_rt.group(1))
+                if not ws_path.exists():
+                    self._send_json(404, {"error": f"Workspace `{m_rt.group(1)}` not found."})
+                    return
+                ws = SyncWorkspace.load(ws_path)
+                self._send_json(200, roundtrip_check(ws))
+                return
+
+            self._send_json(404, {"error": f"Unknown endpoint: GET {path}"})
+
+        def do_PUT(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/")
+            if path != "/api/style":
+                self._send_json(404, {"error": f"Unknown endpoint: PUT {path}"})
+                return
+            try:
+                body = self._read_json()
+                profile = ctx.load_style()
+                for key in ("exposition_order", "layout", "lemma_signposting", "base_case_style"):
+                    if key in body:
+                        setattr(profile, key, str(body[key]))
+                if isinstance(body.get("phrasing"), dict):
+                    profile.phrasing.update({str(k): str(v) for k, v in body["phrasing"].items()})
+                if isinstance(body.get("custom_notes"), list):
+                    profile.custom_notes = [str(x) for x in body["custom_notes"]]
+                save_profile(profile, ctx.style_path)
+                self._send_json(200, asdict(profile))
+            except Exception as exc:
+                self._send_json(400, {"error": str(exc)})
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/")
+            try:
+                body = self._read_json()
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+
+            try:
+                # --- Phase 1 ---
+                if path == "/api/refine":
+                    lowered = body.get("lowered")
+                    if not isinstance(lowered, dict):
+                        self._send_json(400, {"error": "`lowered` dict is required."})
+                        return
+                    mode = str(body.get("mode", "standard"))
+                    backend = str(body.get("backend", ctx.default_llm_backend))
+                    structured, md, report, used_fallback = refine_proof(
+                        lowered, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "mode": mode,
+                            "used_fallback": used_fallback,
+                            "refined": structured,
+                            "markdown": md,
+                            "validation": asdict(report),
+                        },
+                    )
+                    return
+
+                if path == "/api/translate":
+                    from lean_runner import default_extract_bin, run_extractor, resolve_project_dir
+                    from ir_builder import build_proof_ir, proof_ir_to_dict
+                    from lowerer import lower_proof_ir
+
+                    lean_file = body.get("lean_file")
+                    if not lean_file:
+                        self._send_json(400, {"error": "`lean_file` path is required."})
+                        return
+                    lpath = Path(lean_file)
+                    ebin = default_extract_bin()
+                    if not ebin.exists():
+                        self._send_json(503, {"error": f"Lean extractor binary not built at `{ebin}`."})
+                        return
+                    pdir = resolve_project_dir(
+                        lean_file=lpath,
+                        explicit_project_dir=Path(body["project_dir"]) if body.get("project_dir") else None,
+                    )
+                    raw = run_extractor(ebin, lpath, project_dir=pdir)
+                    ir_dict = proof_ir_to_dict(build_proof_ir(raw))
+                    lowered_dict = asdict(lower_proof_ir(ir_dict))
+                    mode = str(body.get("mode", "standard"))
+                    backend = str(body.get("backend", ctx.default_llm_backend))
+                    structured, md, report, used_fallback = refine_proof(
+                        lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ir": ir_dict,
+                            "lowered": lowered_dict,
+                            "refined": structured,
+                            "markdown": md,
+                            "used_fallback": used_fallback,
+                            "validation": asdict(report),
+                        },
+                    )
+                    return
+
+                # --- Phase 2 & 3 ---
+                if path == "/api/formalize/start":
+                    text = str(body.get("text", "")).strip()
+                    if not text:
+                        self._send_json(400, {"error": "`text` is required."})
+                        return
+                    backend = str(body.get("backend", ctx.default_llm_backend))
+                    sid = f"sess_{utc_now_iso()[:10].replace('-', '')}_{uuid.uuid4().hex[:6]}"
+                    draft = parse_human_proof(text, session_id=sid, backend=backend, model=body.get("model"))
+                    session = ClarificationSession(session_id=sid, draft_ir=draft)
+                    refresh_gaps(session, env_resolver=ctx.env_resolver, include_body_gaps=bool(body.get("full", False)))
+                    if not session.blocking_open_gaps() and not body.get("skip_synthesize"):
+                        synthesize_skeleton(session)
+                        if not body.get("skip_verify"):
+                            verify_skeleton(session, backend=ctx.lean_backend)
+                        else:
+                            session.state = "HEADER_VERIFIED"
+                    session.save(ctx.session_file(sid))
+                    self._send_json(200, session.to_dict())
+                    return
+
+                m_ans = re.match(r"^/api/formalize/([^/]+)/answer$", path)
+                if m_ans:
+                    sid = m_ans.group(1)
+                    sfile = ctx.session_file(sid)
+                    if not sfile.exists():
+                        self._send_json(404, {"error": f"Session `{sid}` not found."})
+                        return
+                    session = ClarificationSession.load(sfile)
+                    answers = body.get("answers") or {}
+                    include_body = bool(body.get("full", False))
+                    for gid, ans in answers.items():
+                        apply_answer(session, str(gid), ans, env_resolver=ctx.env_resolver, include_body_gaps=include_body)
+                    if not session.blocking_open_gaps():
+                        synthesize_skeleton(session)
+                        if not body.get("skip_verify"):
+                            verify_skeleton(session, backend=ctx.lean_backend)
+                        else:
+                            session.state = "HEADER_VERIFIED"
+                    session.save(sfile)
+                    self._send_json(200, session.to_dict())
+                    return
+
+                m_syn = re.match(r"^/api/formalize/([^/]+)/synthesize$", path)
+                if m_syn:
+                    sid = m_syn.group(1)
+                    sfile = ctx.session_file(sid)
+                    if not sfile.exists():
+                        self._send_json(404, {"error": f"Session `{sid}` not found."})
+                        return
+                    session = ClarificationSession.load(sfile)
+                    if session.blocking_open_gaps():
+                        self._send_json(409, {"error": "Blocking gaps remain open.", "session": session.to_dict()})
+                        return
+                    if not session.header_locks:
+                        synthesize_skeleton(session)
+                    outcome = run_synthesis_and_repair(
+                        session,
+                        lean_backend=ctx.lean_backend,
+                        env_resolver=ctx.env_resolver,
+                        llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                        model=body.get("model"),
+                        skip_verify=bool(body.get("skip_verify", False)),
+                    )
+                    session.save(sfile)
+                    self._send_json(200, {"outcome": outcome, "session": session.to_dict()})
+                    return
+
+                # --- Phase 4 Sync ---
+                if path == "/api/sync/init":
+                    ws = init_workspace(
+                        lean_text=str(body.get("lean_text", "")),
+                        human_text=str(body.get("human_text", "")),
+                        workspace_id=body.get("workspace_id"),
+                        project_dir=body.get("project_dir"),
+                        llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                        model=body.get("model"),
+                        profile=ctx.load_style(),
+                    )
+                    ws.save(ctx.workspace_file(ws.workspace_id))
+                    self._send_json(200, ws.to_dict())
+                    return
+
+                m_edit = re.match(r"^/api/sync/([^/]+)/edit$", path)
+                if m_edit:
+                    wid = m_edit.group(1)
+                    wfile = ctx.workspace_file(wid)
+                    if not wfile.exists():
+                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                        return
+                    ws = SyncWorkspace.load(wfile)
+                    expected = body.get("expected_sync_version")
+                    if expected is not None and int(expected) != ws.sync_version:
+                        self._send_json(
+                            409,
+                            {
+                                "error": "Optimistic concurrency conflict: stale sync_version.",
+                                "current_sync_version": ws.sync_version,
+                            },
+                        )
+                        return
+                    side = str(body.get("side", ""))
+                    text = str(body.get("text", ""))
+                    backend = str(body.get("backend", ctx.default_llm_backend))
+                    if side == "lean":
+                        apply_lean_edit(
+                            ws,
+                            text,
+                            llm_backend=backend,
+                            model=body.get("model"),
+                            profile=ctx.load_style(),
+                            lean_backend=None if body.get("skip_verify") else ctx.lean_backend,
+                        )
+                    elif side == "human":
+                        apply_human_edit(
+                            ws,
+                            text,
+                            llm_backend=backend,
+                            model=body.get("model"),
+                            profile=ctx.load_style(),
+                            env_resolver=ctx.env_resolver,
+                            include_body_gaps=bool(body.get("include_body_gaps", False)),
+                        )
+                    else:
+                        self._send_json(400, {"error": "`side` must be `'human'` or `'lean'`."})
+                        return
+                    ws.save(wfile)
+                    self._send_json(200, ws.to_dict())
+                    return
+
+                m_res = re.match(r"^/api/sync/([^/]+)/resolve$", path)
+                if m_res:
+                    wid = m_res.group(1)
+                    wfile = ctx.workspace_file(wid)
+                    if not wfile.exists():
+                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                        return
+                    ws = SyncWorkspace.load(wfile)
+                    if body.get("conflict_id"):
+                        resolve_conflict(
+                            ws,
+                            str(body["conflict_id"]),
+                            str(body.get("resolution", "keep_lean")),
+                            manual_human=body.get("manual_human"),
+                            manual_lean=body.get("manual_lean"),
+                            llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                            model=body.get("model"),
+                            profile=ctx.load_style(),
+                        )
+                    elif body.get("gap_id"):
+                        resolve_sync_gap(
+                            ws,
+                            str(body["gap_id"]),
+                            body.get("answer", ""),
+                            env_resolver=ctx.env_resolver,
+                            include_body_gaps=bool(body.get("include_body_gaps", False)),
+                        )
+                    else:
+                        self._send_json(400, {"error": "Provide either `conflict_id` or `gap_id`."})
+                        return
+                    ws.save(wfile)
+                    self._send_json(200, ws.to_dict())
+                    return
+
+                m_rb = re.match(r"^/api/sync/([^/]+)/rollback$", path)
+                if m_rb:
+                    wid = m_rb.group(1)
+                    wfile = ctx.workspace_file(wid)
+                    if not wfile.exists():
+                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                        return
+                    ws = SyncWorkspace.load(wfile)
+                    rollback_workspace(ws, int(body["target_sync_version"]))
+                    ws.save(wfile)
+                    self._send_json(200, ws.to_dict())
+                    return
+
+                m_ss = re.match(r"^/api/sync/([^/]+)/style-suggestion$", path)
+                if m_ss:
+                    wid = m_ss.group(1)
+                    wfile = ctx.workspace_file(wid)
+                    if not wfile.exists():
+                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                        return
+                    ws = SyncWorkspace.load(wfile)
+                    sid = str(body.get("suggestion_id", ""))
+                    action = str(body.get("action", "dismiss"))
+                    sug = next((s for s in ws.style_suggestions if s.suggestion_id == sid), None)
+                    if sug is None:
+                        self._send_json(404, {"error": f"Style suggestion `{sid}` not found."})
+                        return
+                    if action == "accept":
+                        profile = ctx.load_style()
+                        apply_rule_override(profile, f"{sug.rule_key}={sug.suggested_value}")
+                        save_profile(profile, ctx.style_path)
+                        sug.status = "accepted"
+                    else:
+                        sug.status = "dismissed"
+                    ws.save(wfile)
+                    self._send_json(200, {"workspace": ws.to_dict(), "style": asdict(ctx.load_style())})
+                    return
+
+                self._send_json(404, {"error": f"Unknown endpoint: POST {path}"})
+            except SynthesisBlockedError as exc:
+                self._send_json(409, {"error": str(exc)})
+            except (KeyError, ValueError) as exc:
+                self._send_json(400, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+
+    return TranslatorHandler
+
+
+def create_server(host: str = "127.0.0.1", port: int = 8765, ctx: AppContext | None = None) -> ThreadingHTTPServer:
+    active_ctx = ctx or AppContext()
+    return ThreadingHTTPServer((host, port), make_handler(active_ctx))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Local stdlib HTTP API server for Lean <-> Human Translator.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--out-root", type=Path, default=Path("output"))
+    parser.add_argument("--style", type=Path, default=DEFAULT_PROFILE_PATH)
+    parser.add_argument("--env-index", type=Path, default=None)
+    parser.add_argument("--backend", choices=("auto", "gemini", "openai", "none"), default="auto")
+    args = parser.parse_args()
+
+    ctx = AppContext(
+        out_root=args.out_root,
+        style_path=args.style,
+        env_index_path=args.env_index,
+        default_llm_backend=args.backend,
+    )
+    server = create_server(args.host, args.port, ctx)
+    print(f"Listening on http://{args.host}:{args.port} (stdlib ThreadingHTTPServer)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        if ctx.env_resolver is not None:
+            ctx.env_resolver.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

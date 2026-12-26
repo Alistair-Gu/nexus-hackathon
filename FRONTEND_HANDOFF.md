@@ -2,7 +2,11 @@
 
 This guide gives you everything needed to build the web app (or VS Code extension UI) on top of the Phase 1–3 backend without needing to inspect Lean internals.
 
-Currently the backend exposes **stable CLI commands and JSON files** under `output/`. You can wrap them directly in a thin HTTP/WebSocket API (e.g., FastAPI/Express) or invoke them as subprocesses from your server.
+Currently the backend exposes **both** stable CLI commands and a zero-dependency stdlib HTTP API server (`lean_extractor/src/server.py`). Start the server locally with:
+
+```bash
+python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend openai
+```
 
 ---
 
@@ -18,7 +22,8 @@ Aligned with `lean_proof_translator_outline.md`:
   - **Mode B — Human Proof / LaTeX → Lean 4 (Phases 2 & 3):**
     - Left pane: Editable **Human Proof** (Markdown/LaTeX or plain English) with inline highlights mapped from `gap.span` and `trace_map`.
     - Right pane: **Clarifications / Missing Info** panel while `state === "AWAITING_USER_CLARIFICATION"`.
-    - **Transition after confirmation:** Once all blocking gaps are resolved and Lean verifies the output (`HEADER_VERIFIED` or `COMPLETE`), **collapse the clarification panel into an expander** and display the **Verified Lean 4** code in its original position.
+    - **Code Synthesizer:** After blocking gaps are resolved, offer **Generate Lean Proof** to run Phase 3 body synthesis, Lean verification, and bounded mechanical repair. Keep the locked theorem header visible while the body is generated.
+    - **Transition after confirmation:** Once the header verifies (`HEADER_VERIFIED`), collapse the clarification panel into an expander and show the Lean skeleton. After Code Synthesizer succeeds (`COMPLETE`), show the complete `.proof.lean` file in the code editor.
 
 ---
 
@@ -84,6 +89,8 @@ python3 lean_extractor/src/formalize_cli.py \
 ```
 
 Add `--full` on resume if you want Phase 3 proof body synthesis right after the header is verified.
+
+The **Code Synthesizer** is exposed to the UI through `POST /api/formalize/{id}/synthesize` (see the endpoint table below). Enable the action only when no blocking gaps are open. Show `BODY_SYNTHESIS`, `BODY_VERIFICATION`, and `AUTO_REPAIRING` as progress states, then render `proof_code` on `COMPLETE` or the diagnostics on failure. The server writes successful full proofs to `output/formalize/<session_id>.proof.lean`.
 
 **Exit codes (important for UI state):**
 
@@ -286,24 +293,38 @@ Map `gap_id` → either an option `id` string, free-text string, or structured r
 
 ---
 
-## 6. Recommended Thin API Wrapper Endpoints
+## 6. Live HTTP API Server (`lean_extractor/src/server.py`)
 
-If wrapping the CLI in FastAPI/Node, these 7 routes cover the entire UI:
+Implemented using Python stdlib `http.server.ThreadingHTTPServer` (zero pip dependencies, CORS enabled):
 
-| Method | Endpoint | Backend Mapping |
+| Method | Endpoint | Backend Action |
 | :--- | :--- | :--- |
-| `POST` | `/api/translate` | `cli.py` (Phase 1 Lean → Human) |
-| `POST` | `/api/refine` | `refiner.py` (re-render mode/style without re-running Lean) |
-| `GET/PUT` | `/api/style` | Read/write `output/style/profile.json` via `style_memory.py` |
-| `POST` | `/api/formalize/start` | `formalize_cli.py --no-interactive` → returns `ClarificationSession` |
-| `POST` | `/api/formalize/{id}/answer` | `formalize_cli.py --resume <id> --answers <tmp.json>` → returns updated session |
-| `POST` | `/api/formalize/{id}/synthesize` | `formalize_cli.py --resume <id> --full` → returns verified proof & `repair_attempts` |
-| `GET` | `/api/env/search?q=...` | `EnvResolver.search(q)` (optional Mathlib autocomplete) |
+| `GET` | `/api/health` | Server health check |
+| `POST` | `/api/translate` | Phase 1 `Lean → Human` |
+| `POST` | `/api/refine` | Re-render mode/style without re-running Lean |
+| `GET/PUT` | `/api/style` | Read/write `output/style/profile.json` |
+| `POST` | `/api/formalize/start` | Phase 2/3 start session |
+| `POST` | `/api/formalize/{id}/answer` | Answer gaps & re-check |
+| `POST` | `/api/formalize/{id}/synthesize` | **Code Synthesizer:** Phase 3 Lean body synthesis, verification, and repair |
+| `GET` | `/api/env/search?q=...` | `EnvResolver.search(q)` autocomplete |
+| `POST` | `/api/sync/init` | Create linked `SyncWorkspace` (`output/sync/<id>.json`) |
+| `GET` | `/api/sync/{id}` | Fetch workspace, links, conflicts, alerts, `style_suggestions[]`, metrics |
+| `GET` | `/api/sync/{id}/roundtrip` | Run `roundtrip_check` (disclosure & link alignment audit) |
+| `POST` | `/api/sync/{id}/edit` | Body: `{ side: "human" \| "lean", text, expected_sync_version }` (returns **409** on stale version) |
+| `POST` | `/api/sync/{id}/resolve` | Resolve either `{ conflict_id, resolution: "keep_human" \| "keep_lean" \| "merge_manual" }` or `{ gap_id, answer }` |
+| `POST` | `/api/sync/{id}/rollback` | Restore snapshot by `{ target_sync_version }` |
+| `POST` | `/api/sync/{id}/style-suggestion` | `{ suggestion_id, action: "accept" \| "dismiss" }` (opt-in Style Memory updates) |
+
+### Phase 4 UI Behavior Checklist
+- Always send `expected_sync_version` on `/api/sync/{id}/edit`; on HTTP `409`, refresh workspace before retrying.
+- Show open `conflicts[]` with explicit **Keep Human / Keep Lean / Merge Manual** choices (backend never auto-overwrites conflicts).
+- Render `style_suggestions[]` where `status === "pending"` as dismissible toast/chips with **Accept / Dismiss** (backend never silently modifies `profile.json`).
+- Surface `alerts[]` prominently (`sorry_introduced`, `custom_axiom_introduced`, `header_weakened`, `stale_resolution`, `conflict_detected`, `verification_error`).
 
 ---
 
 ## 7. Quick Test / Mock Data Tips for Frontend Dev
 
 - You can develop the entire UI **without Lean or an LLM API key** by passing `--backend none --skip-verify` to `formalize_cli.py` and `--backend none` to `cli.py`.
-- Run `python3 -m unittest discover -s tests -v` to verify all 11 backend tests pass locally.
+- Run `python3 -m unittest discover -s tests -v` to verify all 20 backend tests pass locally.
 - Environment keys (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `GEMINI_API_KEY`) must stay **server-side only** — never expose them in browser bundles.

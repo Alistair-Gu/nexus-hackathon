@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "lean_extractor" / "src"
@@ -22,7 +23,7 @@ from gap_detector import can_synthesize, detect_gaps  # noqa: E402
 from human_parser import parse_human_proof_offline  # noqa: E402
 from ir_builder import build_proof_ir, proof_ir_to_dict  # noqa: E402
 from lean_repl import LeanLspBackend  # noqa: E402
-from lean_runner import LeanBackend, LeanDiagnostic, VerificationResult, parse_lean_json_diagnostics  # noqa: E402
+from lean_runner import ColdLeanBackend, LeanBackend, LeanDiagnostic, VerificationResult, parse_lean_json_diagnostics  # noqa: E402
 from lowerer import lower_proof_ir  # noqa: E402
 from refiner import refine_proof  # noqa: E402
 from repair_loop import (  # noqa: E402
@@ -101,6 +102,32 @@ class TestPhase1Regression(unittest.TestCase):
         self.assertEqual(diags[0].severity, "warning")
         self.assertEqual(diags[1].severity, "error")
         self.assertEqual(diags[1].end_col, 9)
+
+    def test_successful_lean_run_ignores_toolchain_stderr_warning(self) -> None:
+        proc = subprocess.CompletedProcess(
+            args=["lean", "--json"],
+            returncode=0,
+            stdout="",
+            stderr="warning: failed to query latest release, using existing toolchain\n",
+        )
+        with patch("lean_runner.subprocess.run", return_value=proc):
+            result = ColdLeanBackend().verify_code("theorem sample : True := by trivial")
+        self.assertTrue(result.success)
+        self.assertEqual(result.diagnostics, [])
+
+    def test_latex_theorem_environment_parses_clean_statement(self) -> None:
+        draft = parse_human_proof_offline(
+            r"""\begin{theorem}
+For all $n : \mathbb{N}$, $n + 0 = n$.
+\end{theorem}
+\begin{proof}
+Apply $\operatorname{Nat.add_zero}$.
+\end{proof}""",
+            session_id="latex_sample",
+        )
+        theorem = draft.theorems[0]
+        self.assertEqual(theorem.parameters[0].type_expr, "Nat")
+        self.assertEqual(theorem.goal_expr_lean, "n + 0 = n")
 
 
 class TestPhase2BenchmarksAndEngine(unittest.TestCase):

@@ -203,11 +203,22 @@ def _line_span_for(text: str, needle: str) -> TextSpan:
 
 
 def _split_statement_and_proof(source_text: str) -> tuple[str, str]:
-    match = PROOF_SPLIT_RE.search(source_text)
+    # Treat common LaTeX theorem environments like their plain-text equivalents.
+    # In particular, map the proof environment opener to the same delimiter used
+    # by the offline parser, then discard theorem/document wrapper commands.
+    normalized = re.sub(r"\\begin\{proof\}\*?", "Proof:", source_text, flags=re.IGNORECASE)
+    normalized = re.sub(r"\\end\{proof\}\*?", "", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(
+        r"\\(?:begin|end)\{(?:theorem|lemma|proposition|claim|document)\}\*?(?:\[[^\]]*\])?",
+        "",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    match = PROOF_SPLIT_RE.search(normalized)
     if not match:
-        return source_text.strip(), ""
-    stmt = source_text[: match.start()].strip()
-    proof = source_text[match.end() :].strip()
+        return normalized.strip(), ""
+    stmt = normalized[: match.start()].strip()
+    proof = normalized[match.end() :].strip()
     return stmt, proof
 
 

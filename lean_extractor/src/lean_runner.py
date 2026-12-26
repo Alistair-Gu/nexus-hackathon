@@ -270,7 +270,13 @@ class ColdLeanBackend(LeanBackend):
                     elapsed_s=time.perf_counter() - t0,
                 )
 
-        diags = parse_lean_json_diagnostics(proc.stdout, proc.stderr)
+        # Toolchain managers such as elan may print a non-fatal release-check
+        # warning to stderr even when Lean exits successfully. Only treat stderr
+        # as a fallback diagnostic when the compiler command itself failed.
+        diags = parse_lean_json_diagnostics(
+            proc.stdout,
+            proc.stderr if proc.returncode != 0 else "",
+        )
         has_errors = proc.returncode != 0 or any(d.severity == "error" for d in diags)
         has_sorry = any(SORRY_MESSAGE_RE.search(d.message) for d in diags) or bool(
             re.search(r"\b(sorry|admit)\b", code)

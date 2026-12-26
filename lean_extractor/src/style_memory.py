@@ -154,6 +154,64 @@ def format_style_instructions(profile: StyleProfile) -> str:
     return "\n".join(lines)
 
 
+def suggest_style_updates(
+    before_human: str,
+    after_human: str,
+    profile: StyleProfile,
+) -> list[dict[str, str]]:
+    """Detect opt-in style preference candidates from a user's human-proof edits.
+
+    Never mutates `profile` directly — callers surface these suggestions in
+    `style_suggestions[]` for explicit user accept/dismiss.
+    """
+    suggestions: list[dict[str, str]] = []
+    if not before_human.strip() or not after_human.strip() or before_human == after_human:
+        return suggestions
+
+    phrase_pairs: list[tuple[str, tuple[str, ...]]] = [
+        ("introduce_variable", ("Let", "Fix", "Take", "Given")),
+        ("introduce_assumption", ("Assume", "Suppose")),
+        ("introduce_goal", ("It suffices to show", "We want to prove", "We show that")),
+    ]
+    for p_key, candidates in phrase_pairs:
+        current = profile.phrasing.get(p_key, "")
+        if not current:
+            continue
+        for alt in candidates:
+            if alt.lower() == current.lower():
+                continue
+            before_curr = before_human.count(f"{current} ")
+            after_curr = after_human.count(f"{current} ")
+            before_alt = before_human.count(f"{alt} ")
+            after_alt = after_human.count(f"{alt} ")
+            if after_curr < before_curr and after_alt > before_alt:
+                suggestions.append(
+                    {
+                        "rule_key": f"phrasing.{p_key}",
+                        "current_value": current,
+                        "suggested_value": alt,
+                        "evidence": f"Replaced '{current}' with '{alt}' in edited proof.",
+                    }
+                )
+                break
+
+    # Layout shift detection: bullets/paragraphs -> numbered steps.
+    import re as _re
+
+    before_num = len(_re.findall(r"^\s*\d+[.)]\s+", before_human, _re.MULTILINE))
+    after_num = len(_re.findall(r"^\s*\d+[.)]\s+", after_human, _re.MULTILINE))
+    if profile.layout != "numbered_steps" and after_num >= 2 and after_num > before_num:
+        suggestions.append(
+            {
+                "rule_key": "layout",
+                "current_value": profile.layout,
+                "suggested_value": "numbered_steps",
+                "evidence": f"Added numbered steps ({before_num} -> {after_num}).",
+            }
+        )
+    return suggestions
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Inspect or edit the User Proof-Style Memory profile."

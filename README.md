@@ -5,6 +5,7 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
 - **Phase 1 (Lean 4 → Human):** Exact `InfoTree` extraction, structured theorem binders, deterministic Proof IR & lowering, editable User Proof-Style Memory, optional LLM prose refinement, and strict fidelity validation.
 - **Phase 2 (Human → Lean Skeleton):** Parses Markdown/LaTeX or plain-English proofs into `DraftIR`, runs deterministic gap detection, collects user clarifications via `formalize_cli.py`, and emits header-locked Lean 4 skeletons (`sorry` bodies).
 - **Phase 3 (Full Proof Synthesis & Repair Loop):** Cached SQLite FTS5 Mathlib/local declaration index (`EnvIndex.lean` + `env_resolver.py`), persistent warm Lean 4 LSP backend (`lake env lean --server`), body-only tactic synthesis, mechanical-vs-semantic error triage, and bounded repair enforcing header-lock & no-unapproved-`sorry`/axiom invariants.
+- **Phase 4 (Bidirectional Sync & Polish):** Incremental three-way diffing (`sync_diff.py`), span-preserving splicing, pause-for-user conflict resolution, targeted stale-gap invalidation, opt-in Style Memory suggestions (`style_suggestions[]`), rollback snapshots, `sync_cli.py`, and a zero-dependency stdlib HTTP API server (`server.py`).
 
 ---
 
@@ -16,6 +17,7 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
   - Phase 1 `validator.py` rejects unknown IR refs, hidden `sorry`/custom axioms, dropped binders, omitted theorems (`missing_theorem`), and hallucinated tactic claims (`hallucinated_tactic`), falling back deterministically to the lowered outline.
   - Phase 3 `repair_loop.py` rejects any edit that mutates locked theorem headers or introduces unapproved `sorry`/`admit`/`axiom`.
 - **Warm Lean 4 LSP & Mathlib Support:** Auto-detects Lake project roots (`lakefile.lean` / `lakefile.toml`) for `lake env`, supports persistent `lake env lean --server` LSP verification (with cold `lake env lean --json` fallback), and indexes declarations into cached SQLite FTS5.
+- **Code Synthesizer:** Turns a clarified human proof into a complete Lean 4 proof file. It synthesizes tactic bodies under locked theorem headers, verifies them with Lean, and retries mechanical errors while preserving the no-unapproved-`sorry`/axiom rules. The Phase 3 output is written to `output/formalize/<session_id>.proof.lean`.
 - **User Proof-Style Memory:** Editable JSON profile (`output/style/profile.json`) controlling layout, exposition order, signposting, base-case handling, and phrasing.
 - **Zero Third-Party Python Dependencies:** Uses Python standard library only (`urllib.request`, `sqlite3` FTS5, `json`, `unittest`).
 
@@ -93,12 +95,37 @@ python3 lean_extractor/src/formalize_cli.py my_proof.tex \
   --project-dir /path/to/lake_project
 ```
 
+This is the **Code Synthesizer** workflow. Resolve any blocking clarification gaps first; then it locks the theorem header, generates the Lean tactic body, verifies the result, and saves the complete proof as `output/formalize/<session_id>.proof.lean`.
+
 **Exit codes for `formalize_cli.py`:**
 - `0` — Complete (`HEADER_VERIFIED` in skeleton mode or `COMPLETE` in `--full` mode)
 - `3` — Paused (`AWAITING_USER_CLARIFICATION`; session saved under `output/sessions/<session_id>.json`)
 - `1` — Error (missing file, parse/verification error, or invalid arguments)
 
-### 4. Run Unit & Benchmark Tests (No Lean or API Key Required)
+### 4. Phase 4 — Bidirectional Sync & Local HTTP Server
+
+**CLI incremental sync:**
+```bash
+# Initialize linked workspace
+python3 lean_extractor/src/sync_cli.py init \
+  --lean-file lean_extractor/examples/01_logic.lean \
+  --workspace-id ws_demo
+
+# Apply an edit on either side (exit 0 synced, 3 awaiting clarification/conflict)
+python3 lean_extractor/src/sync_cli.py edit-lean ws_demo --file updated.lean
+python3 lean_extractor/src/sync_cli.py edit-human ws_demo --file updated.md
+
+# Audit disclosure & rollback if needed
+python3 lean_extractor/src/sync_cli.py roundtrip-check ws_demo
+python3 lean_extractor/src/sync_cli.py rollback ws_demo 1
+```
+
+**Zero-dependency HTTP API server (`ThreadingHTTPServer`):**
+```bash
+python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend openai
+```
+
+### 5. Run Unit & Benchmark Tests (No Lean or API Key Required)
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -115,9 +142,11 @@ python3 -m unittest discover -s tests -v
 ├── requirements.txt              # Python/Lean prerequisites & env vars (zero pip deps)
 ├── benchmarks/
 │   ├── phase2_gap_suite/         # Incomplete & complete statement benchmarks
-│   └── phase3_synthesis_suite/   # Adversarial anti-cheat & triage cases
+│   ├── phase3_synthesis_suite/   # Adversarial anti-cheat & triage cases
+│   └── phase4_sync_suite/        # Cosmetic, conflict, drift & concurrency cases
 ├── tests/
-│   └── test_phase2_3.py          # Phase 1 regression + Phase 2/3 test suite (11 tests)
+│   ├── test_phase2_3.py          # Phase 1 regression + Phase 2/3 tests (11 tests)
+│   └── test_phase4.py            # Phase 4 sync & HTTP API tests (7 tests)
 └── lean_extractor/
     ├── lean-toolchain            # Pinned Lean 4 version (v4.37.1)
     ├── lean-toolchain.txt        # Symlink -> lean-toolchain
@@ -145,7 +174,12 @@ python3 -m unittest discover -s tests -v
         ├── error_triage.py       # Mechanical vs. semantic diagnostic classifier
         ├── proof_synthesizer.py  # Body-only tactic synthesis (respects header lock)
         ├── repair_loop.py        # Bounded repair + header-lock & placeholder audits
-        └── formalize_cli.py      # Phase 2/3 CLI (Human -> Lean)
+        ├── formalize_cli.py      # Phase 2/3 CLI (Human -> Lean)
+        ├── sync_ir.py            # Phase 4 SyncWorkspace schemas & semantic hashing
+        ├── sync_diff.py          # Deterministic diff, 3-way conflicts & splicing
+        ├── sync_engine.py        # Incremental sync, stale-gap invalidation & rollback
+        ├── sync_cli.py           # Phase 4 CLI (init/edit/resolve/rollback/roundtrip)
+        └── server.py             # Stdlib ThreadingHTTPServer API for Phases 1–4
 ```
 
 ---
@@ -161,6 +195,7 @@ output/
 ├── validation/<stem>.validation.json  # Phase 1: fidelity validator report
 ├── formalize/                         # Phase 2/3: .draft.json, .skeleton.lean, .proof.lean
 ├── sessions/<session_id>.json         # Phase 2/3: resumable ClarificationSession state
+├── sync/<workspace_id>.json           # Phase 4: linked SyncWorkspace & snapshots
 └── env_index/<cache>.sqlite           # Phase 3: cached SQLite FTS5 declaration index
 ```
 
