@@ -125,7 +125,30 @@ python3 lean_extractor/src/sync_cli.py rollback ws_demo 1
 python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend openai
 ```
 
-### 5. Run Unit & Benchmark Tests (No Lean or API Key Required)
+### 5. Web Frontend
+
+The repository includes a dependency-free static frontend in [`frontend/`](frontend/). It provides the main proof workbench UI for Lean → Human translation, Human → Lean clarification, style profile editing, recent sessions, and the Phase 4 sync entry point. It talks to the local HTTP API above and keeps LLM credentials server-side.
+
+Start the API server in one terminal:
+
+```bash
+python3 lean_extractor/src/server.py \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --backend none
+```
+
+Serve the frontend in a second terminal:
+
+```bash
+python3 -m http.server 4173 --directory frontend
+```
+
+Open <http://127.0.0.1:4173> in a browser. Use `--backend openai` or `--backend gemini` for LLM-backed refinement after configuring the corresponding server-side environment variables.
+
+The frontend can also be opened as static files for visual review without the API server. In that mode, the sample proof and UI interactions remain available, while translation, formalization, and style persistence show an API-unavailable message.
+
+### 6. Run Unit & Benchmark Tests (No Lean or API Key Required)
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -139,6 +162,10 @@ python3 -m unittest discover -s tests -v
 .
 ├── README.md
 ├── FRONTEND_HANDOFF.md           # Full JSON contracts & UI integration guide
+├── frontend/                     # Dependency-free browser workbench
+│   ├── index.html                # Application shell and proof workflow markup
+│   ├── styles.css                # Responsive visual system and editor surfaces
+│   └── app.js                    # UI state, API calls, and keyboard interactions
 ├── requirements.txt              # Python/Lean prerequisites & env vars (zero pip deps)
 ├── benchmarks/
 │   ├── phase2_gap_suite/         # Incomplete & complete statement benchmarks

@@ -1,0 +1,140 @@
+{
+  "session_id": "sess_20261226_30103d",
+  "state": "HEADER_VERIFIED",
+  "draft_ir": {
+    "schema_version": "1.0",
+    "session_id": "sess_20261226_30103d",
+    "source_format": "markdown_latex",
+    "source_text": "For all natural numbers a and b, a + b = b + a.",
+    "imports": [
+      "Mathlib.Data.Real.Basic"
+    ],
+    "opens": [],
+    "theorems": [
+      {
+        "id": "draft_thm_1",
+        "suggested_name": "theorem_draft_1",
+        "span": {
+          "start_line": 1,
+          "start_col": 0,
+          "end_line": 1,
+          "end_col": 47
+        },
+        "parameters": [
+          {
+            "id": "param_1",
+            "name": "a",
+            "role": "variable",
+            "binder_kind": "explicit",
+            "type_expr": "ℝ",
+            "type_source": "user_resolved",
+            "span": {
+              "start_line": 1,
+              "start_col": 4,
+              "end_line": 1,
+              "end_col": 5
+            }
+          },
+          {
+            "id": "param_2",
+            "name": "b",
+            "role": "variable",
+            "binder_kind": "explicit",
+            "type_expr": "ℝ",
+            "type_source": "user_resolved",
+            "span": {
+              "start_line": 1,
+              "start_col": 19,
+              "end_line": 1,
+              "end_col": 20
+            }
+          }
+        ],
+        "hypotheses": [],
+        "typeclasses": [],
+        "definitions_referenced": [],
+        "goal_expr_raw": "a + b = b + a",
+        "goal_expr_lean": "a + b = b + a",
+        "quantifiers": [
+          {
+            "kind": "forall",
+            "vars": [
+              "a",
+              "b"
+            ],
+            "span": {
+              "start_line": 1,
+              "start_col": 0,
+              "end_line": 1,
+              "end_col": 31
+            }
+          }
+        ],
+        "steps": [],
+        "open_gap_ids": []
+      }
+    ]
+  },
+  "gaps": [],
+  "resolution_history": [
+    {
+      "gap_id": "gap_1",
+      "category": "missing_type",
+      "question": "Specify the type/domain for `a, b`.",
+      "answer": "real",
+      "resolved_kind": "option",
+      "resolved_at": "2026-12-26T14:20:36.270235+00:00"
+    }
+  ],
+  "header_locks": {
+    "draft_thm_1": {
+      "theorem_id": "draft_thm_1",
+      "name": "theorem_draft_1",
+      "binders": [
+        {
+          "name": "a",
+          "type": "ℝ",
+          "binder_info": "explicit"
+        },
+        {
+          "name": "b",
+          "type": "ℝ",
+          "binder_info": "explicit"
+        }
+      ],
+      "elaborated_type": "ℝ) : a + b = b + a",
+      "conclusion": "a + b = b + a",
+      "header_code": "theorem theorem_draft_1 (a b : ℝ) : a + b = b + a",
+      "sha256": "039016f8b31ab8d3cae000ea72ee806da51b3543077bff8e3e767df29ee342d9"
+    }
+  },
+  "approved_sorry_steps": [],
+  "approved_axioms": [],
+  "skeleton_path": null,
+  "skeleton_code": "import Mathlib.Data.Real.Basic\n\ntheorem theorem_draft_1 (a b : ℝ) : a + b = b + a := by\n  -- [SKELETON PLACEHOLDER — theorem body not yet synthesized]\n  sorry\n",
+  "proof_path": null,
+  "proof_code": "",
+  "trace_map": [
+    {
+      "human_ref": "draft_thm_1",
+      "human_span": {
+        "start_line": 1,
+        "start_col": 0,
+        "end_line": 1,
+        "end_col": 47
+      },
+      "lean_ref": "draft_thm_1.header",
+      "lean_span": {
+        "start_line": 3,
+        "start_col": 0,
+        "end_line": 3,
+        "end_col": 49
+      }
+    }
+  ],
+  "repair_attempts": [],
+  "last_verification": null,
+  "error_message": null,
+  "created_at": "2026-12-26T14:20:33.551850+00:00",
+  "updated_at": "2026-12-26T14:20:36.270586+00:00"
+}

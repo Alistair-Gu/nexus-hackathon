@@ -1,0 +1,145 @@
+{
+  "session_id": "sess_20261226_40aece",
+  "state": "AWAITING_USER_CLARIFICATION",
+  "draft_ir": {
+    "schema_version": "1.0",
+    "session_id": "sess_20261226_40aece",
+    "source_format": "markdown_latex",
+    "source_text": "For all natural numbers a and b, a + b = b + a. a,b are real numbers",
+    "imports": [],
+    "opens": [],
+    "theorems": [
+      {
+        "id": "draft_thm_1",
+        "suggested_name": "theorem_draft_1",
+        "span": {
+          "start_line": 1,
+          "start_col": 0,
+          "end_line": 1,
+          "end_col": 68
+        },
+        "parameters": [
+          {
+            "id": "param_1",
+            "name": "a",
+            "role": "variable",
+            "binder_kind": "explicit",
+            "type_expr": null,
+            "type_source": "gap",
+            "span": {
+              "start_line": 1,
+              "start_col": 4,
+              "end_line": 1,
+              "end_col": 5
+            }
+          },
+          {
+            "id": "param_2",
+            "name": "b",
+            "role": "variable",
+            "binder_kind": "explicit",
+            "type_expr": null,
+            "type_source": "gap",
+            "span": {
+              "start_line": 1,
+              "start_col": 19,
+              "end_line": 1,
+              "end_col": 20
+            }
+          }
+        ],
+        "hypotheses": [],
+        "typeclasses": [],
+        "definitions_referenced": [],
+        "goal_expr_raw": "a + b = b + a. a",
+        "goal_expr_lean": "a + b = b + a. a",
+        "quantifiers": [
+          {
+            "kind": "forall",
+            "vars": [
+              "a",
+              "b"
+            ],
+            "span": {
+              "start_line": 1,
+              "start_col": 0,
+              "end_line": 1,
+              "end_col": 31
+            }
+          }
+        ],
+        "steps": [],
+        "open_gap_ids": [
+          "gap_1"
+        ]
+      }
+    ]
+  },
+  "gaps": [
+    {
+      "id": "gap_1",
+      "category": "missing_type",
+      "question": "Specify the type/domain for `a, b`.",
+      "target_ref": "draft_thm_1.params:param_1,param_2",
+      "trigger_text": "a + b = b + a. a",
+      "severity": "blocking",
+      "status": "open",
+      "origin": "deterministic_checker",
+      "span": {
+        "start_line": 1,
+        "start_col": 4,
+        "end_line": 1,
+        "end_col": 5
+      },
+      "options": [
+        {
+          "id": "nat",
+          "label": "Natural numbers (`ℕ`)",
+          "patch": {
+            "type_expr": "Nat"
+          }
+        },
+        {
+          "id": "int",
+          "label": "Integers (`ℤ`)",
+          "patch": {
+            "type_expr": "Int"
+          }
+        },
+        {
+          "id": "real",
+          "label": "Real numbers (`ℝ`, requires Mathlib)",
+          "patch": {
+            "type_expr": "ℝ",
+            "import": "Mathlib.Data.Real.Basic"
+          }
+        },
+        {
+          "id": "generic_add_comm",
+          "label": "Generic type `[AddCommSemigroup α]`",
+          "patch": {
+            "type_expr": "α",
+            "typeclass": "[AddCommSemigroup α]"
+          }
+        }
+      ],
+      "allow_free_text": true,
+      "resolution": null,
+      "dedup_key": "draft_thm_1:missing_type:a,b"
+    }
+  ],
+  "resolution_history": [],
+  "header_locks": {},
+  "approved_sorry_steps": [],
+  "approved_axioms": [],
+  "skeleton_path": null,
+  "skeleton_code": "",
+  "proof_path": null,
+  "proof_code": "",
+  "trace_map": [],
+  "repair_attempts": [],
+  "last_verification": null,
+  "error_message": null,
+  "created_at": "2026-12-26T14:14:14.941967+00:00",
+  "updated_at": "2026-12-26T14:14:14.942542+00:00"
+}
