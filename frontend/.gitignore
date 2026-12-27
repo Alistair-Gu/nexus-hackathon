@@ -1,0 +1,4 @@
+api_key.txt
+output/
+__pycache__/
+*.py[cod]
