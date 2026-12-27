@@ -3,7 +3,8 @@
 # ==============================================================================
 #
 # Python version requirement:
-#   Python >= 3.9 (tested on Python 3.9.6 with SQLite 3.51.0 FTS5 enabled)
+#   Python >= 3.10 (the source uses PEP 604 union types such as `Path | None`)
+#   SQLite must include FTS5 support for the declaration index.
 #
 # Third-party pip dependencies:
 #   None. All Phase 1, Phase 2, and Phase 3 modules use the Python standard
@@ -13,7 +14,7 @@
 #     - `subprocess`, `threading` (Lean LSP client in `lean_extractor/src/lean_repl.py`)
 #     - `unittest`                (test suite in `tests/test_phase2_3.py`)
 #
-# External toolchain (non-pip):
+# External toolchain (not installed by pip):
 #   - Lean 4 toolchain: leanprover/lean4:v4.37.1 (managed via `elan` / `lake`)
 #     Pinned in: `lean_extractor/lean-toolchain` (symlinked at `lean-toolchain.txt`)
 #   - Build Lean executables (`extract` and `env_index`):
@@ -33,6 +34,13 @@
 #      - Pass `--backend none` (no API keys or network access required).
 #
 # Notes:
+#   - The browser frontend has no npm or pip dependencies. Serve it with:
+#       python3 -m http.server 4173 --directory frontend
+#   - Run the API separately with:
+#       python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend none
+#   - The frontend sends API calls to http://127.0.0.1:8765 when served on a
+#     different port. Keep the API key in the backend terminal only; never put
+#     it in frontend files or browser JavaScript.
 #   - `llm_client.py` sends a non-default `User-Agent` header
 #     (`lean-proof-translator/1.0`) to avoid Cloudflare 403/1010 blocks on
 #     OpenAI-compatible proxy endpoints.

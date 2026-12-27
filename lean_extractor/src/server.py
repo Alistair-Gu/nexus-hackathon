@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import sys
+import tempfile
 import uuid
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -206,40 +207,116 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     from lowerer import lower_proof_ir
 
                     lean_file = body.get("lean_file")
-                    if not lean_file:
-                        self._send_json(400, {"error": "`lean_file` path is required."})
+                    source = body.get("source")
+                    temp_path: Path | None = None
+                    if lean_file:
+                        lpath = Path(str(lean_file))
+                    elif isinstance(source, str) and source.strip():
+                        temp_file = tempfile.NamedTemporaryFile(
+                            mode="w",
+                            encoding="utf-8",
+                            suffix=".lean",
+                            prefix="proofflow_",
+                            delete=False,
+                        )
+                        try:
+                            temp_file.write(source)
+                        finally:
+                            temp_file.close()
+                        temp_path = Path(temp_file.name)
+                        lpath = temp_path
+                    else:
+                        self._send_json(400, {"error": "`lean_file` path or non-empty `source` is required."})
                         return
-                    lpath = Path(lean_file)
                     ebin = default_extract_bin()
                     if not ebin.exists():
                         self._send_json(503, {"error": f"Lean extractor binary not built at `{ebin}`."})
                         return
-                    pdir = resolve_project_dir(
-                        lean_file=lpath,
-                        explicit_project_dir=Path(body["project_dir"]) if body.get("project_dir") else None,
-                    )
-                    raw = run_extractor(ebin, lpath, project_dir=pdir)
-                    ir_dict = proof_ir_to_dict(build_proof_ir(raw))
-                    lowered_dict = asdict(lower_proof_ir(ir_dict))
-                    mode = str(body.get("mode", "standard"))
-                    backend = str(body.get("backend", ctx.default_llm_backend))
-                    structured, md, report, used_fallback = refine_proof(
-                        lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
-                    )
+                    try:
+                        pdir = resolve_project_dir(
+                            lean_file=lpath,
+                            explicit_project_dir=Path(body["project_dir"]) if body.get("project_dir") else None,
+                        )
+                        raw = run_extractor(ebin, lpath, project_dir=pdir)
+                        ir_dict = proof_ir_to_dict(build_proof_ir(raw))
+                        lowered_dict = asdict(lower_proof_ir(ir_dict))
+                        mode = str(body.get("mode", "standard"))
+                        backend = str(body.get("backend", ctx.default_llm_backend))
+                        structured, md, report, used_fallback = refine_proof(
+                            lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
+                        )
+                        self._send_json(
+                            200,
+                            {
+                                "ir": ir_dict,
+                                "lowered": lowered_dict,
+                                "refined": structured,
+                                "markdown": md,
+                                "used_fallback": used_fallback,
+                                "validation": asdict(report),
+                            },
+                        )
+                    finally:
+                        if temp_path is not None:
+                            temp_path.unlink(missing_ok=True)
+                    return
+
+                # --- Phase 2 & 3 ---
+                if path == "/api/formalize":
+                    # Compatibility shape for the browser workbench. The richer
+                    # session API remains available under /start and /answer.
+                    statement = str(body.get("statement", "")).strip()
+                    session_id = body.get("session_id")
+                    if session_id:
+                        sfile = ctx.session_file(str(session_id))
+                        if not sfile.exists():
+                            self._send_json(404, {"error": f"Session `{session_id}` not found."})
+                            return
+                        session = ClarificationSession.load(sfile)
+                        answers = body.get("clarifications") or {}
+                        for gid, answer in answers.items():
+                            apply_answer(session, str(gid), answer, env_resolver=ctx.env_resolver)
+                        if not session.blocking_open_gaps():
+                            synthesize_skeleton(session)
+                            session.state = "HEADER_VERIFIED"
+                        session.save(sfile)
+                    else:
+                        if not statement:
+                            self._send_json(400, {"error": "`statement` is required."})
+                            return
+                        sid = f"sess_{utc_now_iso()[:10].replace('-', '')}_{uuid.uuid4().hex[:6]}"
+                        draft = parse_human_proof(statement, session_id=sid, backend=str(body.get("backend", ctx.default_llm_backend)), model=body.get("model"))
+                        session = ClarificationSession(session_id=sid, draft_ir=draft)
+                        refresh_gaps(session, env_resolver=ctx.env_resolver)
+                        if not session.blocking_open_gaps():
+                            synthesize_skeleton(session)
+                            session.state = "HEADER_VERIFIED"
+                        session.save(ctx.session_file(sid))
+                    open_gaps = [gap for gap in session.gaps if gap.status == "open"]
                     self._send_json(
                         200,
                         {
-                            "ir": ir_dict,
-                            "lowered": lowered_dict,
-                            "refined": structured,
-                            "markdown": md,
-                            "used_fallback": used_fallback,
-                            "validation": asdict(report),
+                            "session_id": session.session_id,
+                            "status": "needs_clarification" if open_gaps else "complete",
+                            "gaps": [
+                                {
+                                    "id": gap.id,
+                                    "category": gap.category,
+                                    "question": gap.question,
+                                    "choices": [
+                                        {"value": option.id, "label": option.label, "description": option.patch}
+                                        for option in gap.options
+                                    ],
+                                }
+                                for gap in open_gaps
+                            ],
+                            "lean_source": session.proof_code or session.skeleton_code or "",
+                            "verified": session.state == "COMPLETE",
+                            "validation": session.last_verification or {},
                         },
                     )
                     return
 
-                # --- Phase 2 & 3 ---
                 if path == "/api/formalize/start":
                     text = str(body.get("text", "")).strip()
                     if not text:

@@ -146,7 +146,12 @@ def _build_deterministic_fallback(lowered_data: dict[str, Any], mode: str, reaso
             md_lines.append("_No tactic steps recorded._")
         md_lines.append("")
 
-    structured = {"file": lowered_data.get("file", ""), "mode": mode, "theorems": theorems_out}
+    structured = {
+        "file": lowered_data.get("file", ""),
+        "mode": mode,
+        "theorems": theorems_out,
+        "fallback_reason": reason,
+    }
     return structured, "\n".join(md_lines).rstrip() + "\n"
 
 

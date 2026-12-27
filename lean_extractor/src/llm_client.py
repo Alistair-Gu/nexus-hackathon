@@ -12,6 +12,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 from typing import Any, Callable
 
 
@@ -32,8 +33,23 @@ def _post_json(
     data = json.dumps(body).encode("utf-8")
     merged_headers = {"User-Agent": "lean-proof-translator/1.0", **headers}
     req = urllib.request.Request(url, data=data, headers=merged_headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", errors="replace").strip()
+        except Exception:
+            detail = ""
+        host = urlparse(url).netloc or url
+        suffix = f" Provider response: {detail[:500]}" if detail else ""
+        raise urllib.error.HTTPError(
+            exc.url,
+            exc.code,
+            f"HTTP {exc.code} from {host}.{suffix}",
+            exc.headers,
+            exc.fp,
+        ) from exc
 
 
 def choose_backend(requested: str = "auto") -> str:
@@ -59,6 +75,8 @@ def call_openai_compat(
 ) -> str:
     """Call an OpenAI-compatible `/chat/completions` endpoint."""
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if api_key.lower().startswith("bearer "):
+        api_key = api_key[7:].strip()
     base_url = (
         os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
         .strip()

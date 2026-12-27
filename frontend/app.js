@@ -411,13 +411,15 @@ theorem double_zero (n : Nat) :
     showToast.timer = window.setTimeout(() => toast.classList.remove("show"), 2200);
   }
 
+  const API_BASE = window.location.port === "8765" ? "" : "http://127.0.0.1:8765";
+
   async function apiRequest(path, { method = "GET", body } = {}) {
     const options = { method, headers: { Accept: "application/json" } };
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(path, options);
+    const response = await fetch(`${API_BASE}${path}`, options);
     let result;
     try {
       result = await response.json();
@@ -425,7 +427,8 @@ theorem double_zero (n : Nat) :
       throw new Error(`Backend returned an invalid response (${response.status}).`);
     }
     if (!response.ok) {
-      throw new Error(result.error?.message || `Backend request failed (${response.status}).`);
+      const errorMessage = typeof result.error === "string" ? result.error : result.error?.message;
+      throw new Error(errorMessage || `Backend request failed (${response.status}).`);
     }
     return result;
   }
@@ -433,11 +436,11 @@ theorem double_zero (n : Nat) :
   async function checkBackendHealth() {
     try {
       const health = await apiRequest("/api/health");
-      if (!health.extractor_available) {
+      if (health.extractor_available === false) {
         $("#pipelineStatus").textContent = "Lean extractor unavailable";
         $("#diagnosticStatus").textContent = "⚠ extractor unavailable";
         $("#diagnosticStatus").className = "warning-label";
-      } else if (!health.lean_available && !health.lake_available) {
+      } else if (health.lean_available === false && health.lake_available === false) {
         $("#pipelineStatus").textContent = "Lean validation unavailable";
         $("#diagnosticStatus").textContent = "⚠ Lean unavailable";
         $("#diagnosticStatus").className = "warning-label";
@@ -569,7 +572,7 @@ theorem double_zero (n : Nat) :
           ${warnings.map((warning) => `<div class="obligation-warning"><strong>Open obligation</strong><span>${escapeHtml(typeof warning === "string" ? warning : warning.message || "Proof obligation disclosed.")}</span></div>`).join("")}
         `;
       }).join("") + `
-        ${result.used_fallback ? '<div class="obligation-warning"><strong>Deterministic fallback</strong><span>LLM refinement was rejected; validated fallback prose is shown.</span></div>' : ""}
+        ${result.used_fallback ? `<div class="obligation-warning"><strong>Deterministic fallback</strong><span>LLM refinement was rejected; validated fallback prose is shown.${result.refined?.fallback_reason ? ` Reason: ${escapeHtml(result.refined.fallback_reason)}` : ""}</span></div>` : ""}
         <button type="button" class="primary-button full-width" id="presentHumanProof">Present human proof <span>→</span></button>
       `;
 
@@ -664,6 +667,8 @@ theorem double_zero (n : Nat) :
     renderSessions();
   }
 
+  let formalizeSessionId = null;
+
   async function formalizeHumanStatement(clarifications = {}) {
     const text = humanInput.value.trim();
     const output = $("#leanDraftOutput");
@@ -691,8 +696,9 @@ theorem double_zero (n : Nat) :
     try {
       const result = await apiRequest("/api/formalize", {
         method: "POST",
-        body: { statement: text, clarifications }
+        body: { statement: text, clarifications, ...(formalizeSessionId ? { session_id: formalizeSessionId } : {}) }
       });
+      formalizeSessionId = result.session_id || formalizeSessionId;
       const gaps = Array.isArray(result.gaps) ? result.gaps : [];
       const assumptions = Array.isArray(result.assumptions) ? result.assumptions : [];
       if (result.status === "needs_clarification") {
@@ -988,12 +994,10 @@ theorem double_zero (n : Nat) :
       await apiRequest("/api/style", {
         method: "PUT",
         body: {
-          profile: {
-            exposition_order: profile.expositionOrder,
-            layout: profile.layout,
-            lemma_signposting: profile.signposting,
-            custom_notes: profile.customNotes.split(/\r?\n/).map((note) => note.trim()).filter(Boolean)
-          }
+          exposition_order: profile.expositionOrder,
+          layout: profile.layout,
+          lemma_signposting: profile.signposting,
+          custom_notes: profile.customNotes.split(/\r?\n/).map((note) => note.trim()).filter(Boolean)
         }
       });
       $("#styleDrawer").classList.add("hidden");
@@ -1024,17 +1028,16 @@ theorem double_zero (n : Nat) :
         await apiRequest("/api/style", {
           method: "PUT",
           body: {
-            profile: {
               exposition_order: localProfile.expositionOrder || "match_lean",
               layout: localProfile.layout || "flowing_paragraphs",
               lemma_signposting: localProfile.signposting || "explicit",
               custom_notes: String(localProfile.customNotes || "").split(/\r?\n/).map((note) => note.trim()).filter(Boolean)
-            }
           }
         });
         return;
       }
-      const { profile } = await apiRequest("/api/style");
+      const styleResponse = await apiRequest("/api/style");
+      const profile = styleResponse.profile || styleResponse;
       $("#expositionOrder").value = profile.exposition_order || "match_lean";
       $("#layoutSelect").value = profile.layout || "flowing_paragraphs";
       $("#signpostingSelect").value = profile.lemma_signposting || "explicit";

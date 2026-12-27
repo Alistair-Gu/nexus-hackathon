@@ -1,5 +1,56 @@
 # Bidirectional Lean 4 ↔ Human Proof Translator
 
+## User Instructions
+
+1. Build the Lean extractor once with `cd lean_extractor && lake build`.
+2. Start the backend from the repository root on port `8765`:
+   ```bash
+   python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend none
+   ```
+3. Start the frontend in a second terminal:
+   ```bash
+   python3 -m http.server 4173 --directory frontend
+   ```
+4. Open <http://127.0.0.1:4173> and choose **Extract proof** for Lean → Human or **Generate Lean** for Human → Lean.
+5. Use `--backend openai` or `--backend gemini` only after setting the matching provider credentials in the backend terminal. Never place API keys in frontend files.
+
+### Start with an LLM
+
+For OpenAI or an OpenAI-compatible provider, configure the key, base URL, and model in the same terminal that starts the backend:
+
+```bash
+export OPENAI_API_KEY="your-new-key"
+export OPENAI_BASE_URL="https://api.openai.com/v1"
+export OPENAI_MODEL="your-mode;"
+
+python3 lean_extractor/src/server.py \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --backend openai
+```
+
+The backend sends requests to `${OPENAI_BASE_URL}/chat/completions`, so the key and URL must belong to the same provider. For another OpenAI-compatible service, replace both `OPENAI_BASE_URL` and `OPENAI_MODEL` with that service’s values.
+
+For Gemini:
+
+```bash
+export GEMINI_API_KEY="your-new-key"
+export GEMINI_MODEL="your-model"
+
+python3 lean_extractor/src/server.py \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --backend gemini
+```
+
+Check that the backend is listening before opening the frontend:
+
+```bash
+curl http://127.0.0.1:8765/api/health
+```
+
+If the result is `401 Unauthorized`, the provider rejected the credential. Revoke exposed keys, create a replacement, verify it with the provider, and restart the backend from the same terminal where the environment variables were set.
+
 An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a strict **no-silent-assumptions** constraint: missing types, implicit hypotheses, ambiguous definitions, and unjustified steps pause for user clarification instead of being guessed.
 
 - **Phase 1 (Lean 4 → Human):** Exact `InfoTree` extraction, structured theorem binders, deterministic Proof IR & lowering, editable User Proof-Style Memory, optional LLM prose refinement, and strict fidelity validation.
@@ -28,18 +79,30 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
 ### Prerequisites
 
 - **Lean 4 toolchain:** `leanprover/lean4:v4.37.1` (managed via `elan`; pinned in `lean_extractor/lean-toolchain`, with `lean-toolchain.txt` symlinked for compatibility)
-- **Python:** `3.9+` (stdlib only, SQLite FTS5 enabled)
+- **Python:** `3.10+` (stdlib only, SQLite FTS5 enabled)
+- **Browser:** Any current browser with JavaScript enabled
+- **Optional:** `curl` for health checks and API troubleshooting
 - **Optional LLM config:**
   - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`)
   - **OpenAI-compatible endpoint:** `OPENAI_BASE_URL`, `OPENAI_MODEL` (default `gpt-4o-mini`), and `OPENAI_API_KEY`
 
-### 1. Build Lean Executables (`extract` & `env_index`)
+### 1. Install or verify Lean and build the extractor
+
+The backend cannot translate Lean source until the extractor executable has been built. Verify that Lake is available:
+
+```bash
+lake --version
+```
+
+If `lake` is not found, install the pinned toolchain with [elan](https://elan.lean-lang.org/), then run:
 
 ```bash
 cd lean_extractor
 lake build
 cd ..
 ```
+
+The extractor should exist at `lean_extractor/.lake/build/bin/extract` after a successful build.
 
 ### 2. Phase 1 — Lean 4 → Human Proof
 
@@ -122,14 +185,16 @@ python3 lean_extractor/src/sync_cli.py rollback ws_demo 1
 
 **Zero-dependency HTTP API server (`ThreadingHTTPServer`):**
 ```bash
-python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend openai
+python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend none
 ```
+
+Use `--backend none` for offline deterministic output. Use `--backend openai` or `--backend gemini` only after configuring the matching provider credentials below.
 
 ### 5. Web Frontend
 
 The repository includes a dependency-free static frontend in [`frontend/`](frontend/). It provides the main proof workbench UI for Lean → Human translation, Human → Lean clarification, style profile editing, recent sessions, and the Phase 4 sync entry point. It talks to the local HTTP API above and keeps LLM credentials server-side.
 
-Start the API server in one terminal:
+Start the API server in **Terminal 1** from the repository root:
 
 ```bash
 python3 lean_extractor/src/server.py \
@@ -138,7 +203,30 @@ python3 lean_extractor/src/server.py \
   --backend none
 ```
 
-Serve the frontend in a second terminal:
+For OpenAI-compatible refinement, configure the provider in the same terminal before starting the server:
+
+```bash
+export OPENAI_API_KEY="your-new-key"
+export OPENAI_BASE_URL="https://api.openai.com/v1"
+export OPENAI_MODEL="gpt-4o-mini"
+
+python3 lean_extractor/src/server.py \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --backend openai
+```
+
+The backend calls `${OPENAI_BASE_URL}/chat/completions`. The key must be issued by the same provider as `OPENAI_BASE_URL`.
+
+Check the backend before opening the UI:
+
+```bash
+curl http://127.0.0.1:8765/api/health
+```
+
+The expected response contains `"status": "ok"`.
+
+Serve the frontend in **Terminal 2** from the repository root:
 
 ```bash
 python3 -m http.server 4173 --directory frontend
@@ -146,9 +234,43 @@ python3 -m http.server 4173 --directory frontend
 
 Open <http://127.0.0.1:4173> in a browser. Use `--backend openai` or `--backend gemini` for LLM-backed refinement after configuring the corresponding server-side environment variables.
 
-The frontend can also be opened as static files for visual review without the API server. In that mode, the sample proof and UI interactions remain available, while translation, formalization, and style persistence show an API-unavailable message.
+The frontend routes API calls to `http://127.0.0.1:8765` when it is served from the static server. If port `4173` is busy, use another port:
 
-### 6. Run Unit & Benchmark Tests (No Lean or API Key Required)
+```bash
+python3 -m http.server 4174 --directory frontend
+```
+
+Then open <http://127.0.0.1:4174>. The backend remains on port `8765`.
+
+The frontend can also be opened as static files for visual review without the API server. In that mode, sample content and UI interactions remain available, while translation, formalization, and style persistence show an API-unavailable message.
+
+### 6. Troubleshooting the local servers
+
+**Port already in use**
+
+```bash
+lsof -nP -iTCP:8765 -sTCP:LISTEN
+lsof -nP -iTCP:4173 -sTCP:LISTEN
+kill <PID>
+```
+
+**Frontend returns `404` or `501` for `/api/*`**
+
+The frontend is being served by Python’s static server, which cannot handle API requests. Keep `python3 -m http.server` on port `4173` and run `server.py` separately on port `8765`. Hard refresh the browser after frontend changes.
+
+**Translation returns `503`**
+
+Build the Lean extractor from `lean_extractor/` with `lake build`, then restart `server.py`.
+
+**Translation returns deterministic fallback**
+
+The Lean extraction succeeded, but LLM refinement failed or failed fidelity validation. If the reason is `401 Unauthorized`, revoke the exposed or invalid key, create a replacement, verify it directly with the provider, and restart the backend from the same terminal where the environment variables were set.
+
+**Human → Lean returns `404`**
+
+Restart `server.py` after pulling the latest code. The browser workbench uses the compatibility route `POST /api/formalize`, while the full session API uses `/api/formalize/start`, `/answer`, and `/synthesize`.
+
+### 7. Run Unit & Benchmark Tests (No Lean or API Key Required)
 
 ```bash
 python3 -m unittest discover -s tests -v
