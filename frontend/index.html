@@ -3,88 +3,194 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Proofflow — Lean ↔ Human</title>
-    <meta name="description" content="A bidirectional Lean 4 and human proof workbench." />
+    <title>Lean Assistant — Lean ↔ Human</title>
+    <meta name="description" content="Lean Assistant — a bidirectional Lean 4 and human proof workbench." />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="app-shell">
-      <aside class="sidebar">
+      <aside class="sidebar" id="sidebar">
         <div class="brand-row">
-          <div class="brand-mark">∴</div>
-          <div>
-            <div class="brand-name">proofflow</div>
+          <div class="brand-mark" aria-label="Lean Assistant">
+            <svg viewBox="0 0 40 40" role="img" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" fill="#edf6f1"/>
+              <path d="M11 28V12h3v13h15v3H11Z" fill="#176c48"/>
+              <path d="M21 11l2.2 5.2L29 18l-5.8 1.8L21 25l-2.2-5.2L13 18l5.8-1.8L21 11Z" fill="#176c48"/>
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <div class="brand-name">Lean Assistant</div>
             <div class="brand-subtitle">Lean ↔ Human</div>
           </div>
+          <button class="sidebar-collapse icon-button" id="sidebarCollapseButton" title="Collapse sidebar" aria-label="Collapse sidebar">◧</button>
         </div>
 
-        <button class="new-session" id="newSessionButton"><span>＋</span> New session <kbd>⌘ K</kbd></button>
+        <button class="new-session" id="newSessionButton"><span>＋</span><b>New session</b><kbd>⌘ K</kbd></button>
 
         <div class="sidebar-section">
           <div class="section-label">WORKSPACE</div>
-          <button class="nav-item active" data-view="translate"><span class="nav-icon">⇄</span> Translate <span class="nav-arrow">›</span></button>
-          <button class="nav-item" data-view="sync"><span class="nav-icon">↔</span> Sync workspace <span class="nav-arrow">›</span></button>
+          <button class="nav-item active" data-view="translate"><span class="nav-icon">∴</span><span class="nav-label">Workbench</span><span class="nav-arrow">›</span></button>
+          <button class="nav-item" data-view="sync"><span class="nav-icon">↔</span><span class="nav-label">Sync workspace</span><span class="nav-arrow">›</span></button>
         </div>
 
         <div class="sidebar-section history-section">
-          <div class="section-heading"><span class="section-label">RECENT SESSIONS</span><button class="icon-button" title="Refresh">↻</button></div>
+          <div class="section-heading"><span class="section-label">RECENT SESSIONS</span><button class="icon-button" title="Refresh" aria-label="Refresh">↻</button></div>
           <div id="sessionList" class="session-list"></div>
         </div>
 
         <div class="sidebar-bottom">
-          <button class="style-profile" id="styleProfileButton"><span class="profile-dot">✦</span><span><strong>Style profile</strong><small>Standard · 4 rules</small></span><span class="chevron">›</span></button>
-          <div class="api-status"><span class="status-dot"></span><span>Local API</span><span class="status-url">127.0.0.1:8765</span></div>
+          <div class="language-switch" role="group" aria-label="Language">
+            <button type="button" class="language-button active" data-language="en" aria-pressed="true">EN</button>
+            <button type="button" class="language-button" data-language="zh" aria-pressed="false">ZH</button>
+          </div>
+          <button class="profile-button" id="profileButton" type="button">
+            <span class="profile-avatar" id="sidebarProfileAvatar">G</span>
+            <span class="profile-copy"><strong id="sidebarProfileName">Guest workspace</strong><small>Profile & style</small></span>
+            <span class="profile-more">•••</span>
+          </button>
+          <button class="learn-about" id="learnAboutButton" type="button">
+            <span class="learn-about-icon" aria-hidden="true">◉</span>
+            <span class="learn-about-copy"><b>Learn about</b><small>What this workbench does</small></span>
+            <span class="learn-about-arrow" aria-hidden="true">›</span>
+          </button>
         </div>
       </aside>
 
       <main class="main-content">
         <header class="topbar">
           <div class="breadcrumb"><span class="crumb-muted">Workspace</span><span>/</span><strong id="breadcrumbTitle">New session</strong></div>
-          <div class="topbar-actions"><button class="ghost-button" id="docsButton">Docs ↗</button><button class="avatar">G</button></div>
+          <div class="topbar-actions"><button class="ghost-button" id="docsButton">Docs ↗</button><button class="avatar" id="topbarAvatar" aria-label="Guest workspace">G</button></div>
         </header>
 
         <div class="workspace" id="translateView">
           <div class="workspace-heading">
-            <div><div class="eyebrow">BIDIRECTIONAL PROOF WORKBENCH</div><h1>Make proofs readable.<br /><em>Make meaning precise.</em></h1><p>Move between Lean 4 and human language without losing a single assumption.</p></div>
-            <div class="mode-toggle"><button class="mode-button active" data-mode="lean-human">Lean → Human</button><button class="mode-button" data-mode="human-lean">Human → Lean</button></div>
+            <div class="workspace-heading-copy">
+              <blockquote class="workspace-quote">
+                <span class="quote-zh">形式化的证明，也可以被温柔地读懂。</span>
+                <span class="quote-en">Formal proof, written into living meaning.</span>
+              </blockquote>
+              <div class="eyebrow">LEAN 4 EXTRACTION WORKBENCH</div>
+            </div>
+            <div class="proof-mode-selector" id="proofModeSelector" aria-label="Proof mode"><button class="proof-mode-button" data-proof-mode="concise">Concise</button><button class="proof-mode-button active" data-proof-mode="standard">Standard</button><button class="proof-mode-button" data-proof-mode="annotated">Annotated</button></div>
           </div>
 
-          <section class="mode-panel" id="leanHumanPanel">
-            <div class="panel-toolbar"><div class="toolbar-title"><span class="toolbar-icon">◈</span> Lean source <span class="file-pill">example.lean</span></div><div class="toolbar-actions"><button class="small-button" id="loadExampleButton">Load example</button><label class="small-button upload-button">Upload .lean<input type="file" id="leanFileInput" accept=".lean" /></label></div></div>
-            <div class="editor-wrap"><div class="line-numbers" id="lineNumbers">1<br />2<br />3<br />4<br />5<br />6<br />7<br />8</div><textarea id="leanInput" spellcheck="false">theorem add_comm_example (a b : Nat) :
+          <div class="direction-selector" role="group" aria-label="Translation direction">
+            <button type="button" class="direction-button active" data-direction="lean-human" aria-pressed="true">Lean → Human</button>
+            <button type="button" class="direction-button" data-direction="human-lean" aria-pressed="false">Human → Lean</button>
+          </div>
+
+          <div id="leanToHumanPanel">
+          <section class="extraction-grid" id="extractionGrid">
+            <article class="extract-card lean-card">
+              <div class="card-header"><div class="toolbar-title"><span class="lean-icon">λ</span><span>Lean 4 source</span><span class="file-pill">example.lean</span></div><div class="card-tools"><button class="small-button" id="loadExampleButton">Load example</button><label class="small-button upload-button">Upload .lean<input type="file" id="leanFileInput" accept=".lean" /></label></div></div>
+              <div class="editor-wrap"><div class="line-numbers" id="lineNumbers">1<br />2<br />3<br />4<br />5<br />6<br />7<br />8</div><textarea id="leanInput" spellcheck="false">theorem add_comm_example (a b : Nat) :
   a + b = b + a := by
   omega
 
 theorem double_zero (n : Nat) :
   n + n = 2 * n := by
   omega</textarea></div>
-            <div class="panel-footer"><span id="sourceMeta">8 lines · Lean 4</span><span class="footer-hint">⌘ Enter to translate</span><button class="primary-button" id="translateButton">Translate proof <span>→</span></button></div>
-          </section>
+              <div class="goal-box"><div><span class="goal-icon">⊢</span><strong>Selected goal</strong></div><span id="selectedGoal">Select an extraction step</span></div>
+              <div class="card-footer source-card-footer"><span id="sourceMeta">8 lines · Lean 4</span><span class="footer-spacer"></span><span id="diagnosticStatus" class="success-label">✓ no diagnostics</span><button class="primary-button" id="translateButton">Extract proof <span>→</span></button></div>
+            </article>
 
-          <section class="mode-panel hidden" id="humanLeanPanel">
-            <div class="panel-toolbar"><div class="toolbar-title"><span class="human-icon">Aa</span> Human proof <span class="file-pill">Markdown / LaTeX</span></div><div class="toolbar-actions"><span class="status-chip">Ask, don’t assume</span></div></div>
-            <div class="human-lean-layout"><textarea id="humanInput" spellcheck="true" placeholder="Describe the theorem in plain English or LaTeX…">For all natural numbers a and b, a + b = b + a.</textarea><div class="clarification-preview"><div class="proof-label">CLARIFICATION QUEUE</div><div class="clarification-empty" id="clarificationOutput"><span>◇</span><strong>Ready for your proof</strong><small>We’ll surface missing types and assumptions before generating Lean.</small></div></div></div>
-            <div class="panel-footer"><span>Plain English, Markdown, or LaTeX</span><span class="footer-hint">No blocking gaps are auto-answered</span><button class="primary-button" id="formalizeButton">Analyze proof <span>→</span></button></div>
-          </section>
+            <article class="extract-card justification-card" id="justificationCard">
+              <div class="card-header"><div class="toolbar-title"><span class="human-icon">↗</span><span>Justification</span><span class="mode-pill" id="justificationModePill">STANDARD</span></div><div class="card-tools"><button class="icon-button" id="copyLeanButton" title="Copy Lean">⧉</button></div></div>
+              <div class="justification-body" id="justificationOutput">
+                <div class="pipeline-step active"><span class="step-number">1</span><div><strong>Extract proof structure</strong><small>Parse theorem declarations, spans and tactic steps.</small></div></div>
+                <div class="pipeline-step"><span class="step-number">2</span><div><strong>Justify each tactic</strong><small>Compare goals before and after every step.</small></div></div>
+                <div class="pipeline-step"><span class="step-number">3</span><div><strong>Check missing information</strong><small>Ask only where a type or assumption is ambiguous.</small></div></div>
+                <div class="clarification-empty"><span>◇</span><strong>Ready to extract</strong><small>Run the Lean extractor to build a traceable proof.</small></div>
+              </div>
+              <div class="card-footer"><span class="footer-status" id="pipelineStatus">Waiting for source</span></div>
+            </article>
 
-          <section class="results-grid" id="resultsGrid">
-            <div class="result-card human-card"><div class="card-header"><div class="toolbar-title"><span class="human-icon">Aa</span> Human proof <span class="mode-pill">STANDARD</span></div><div class="card-tools"><button class="icon-button" title="Copy" id="copyHumanButton">⧉</button><button class="icon-button" title="More">•••</button></div></div><div class="proof-content" id="humanOutput"><div class="proof-label">THEOREM <span>add_comm_example</span></div><p>For natural numbers <mark data-ref="h1">a</mark> and <mark data-ref="h1">b</mark>, addition is commutative:</p><p class="equation"><mark data-ref="h2">a + b = b + a</mark></p><p>We use arithmetic normalization to verify that both sides represent the same value.</p><div class="proof-divider"></div><div class="proof-label">THEOREM <span>double_zero</span></div><p>For any natural number <mark data-ref="h3">n</mark>, adding it to itself equals multiplying it by two:</p><p class="equation"><mark data-ref="h4">n + n = 2 × n</mark></p><p>Again, normalization closes the arithmetic goal.</p></div><div class="card-footer"><span class="success-dot"></span> Fidelity check passed <span class="footer-spacer"></span><span>2 theorems · 0 assumptions</span></div></div>
-            <div class="result-card lean-card"><div class="card-header"><div class="toolbar-title"><span class="lean-icon">λ</span> Lean 4 source <span class="mode-pill blue">VERIFIED</span></div><div class="card-tools"><button class="icon-button" title="Copy" id="copyLeanButton">⧉</button><button class="icon-button" title="Open">↗</button></div></div><pre class="code-content" id="leanOutput"><code><span class="kw">theorem</span> <span class="fn">add_comm_example</span> (<span class="arg">a b</span> : <span class="type">Nat</span>) :
-  <span class="arg">a</span> + <span class="arg">b</span> = <span class="arg">b</span> + <span class="arg">a</span> := <span class="kw">by</span>
-  <span class="tactic">omega</span>
-
-<span class="kw">theorem</span> <span class="fn">double_zero</span> (<span class="arg">n</span> : <span class="type">Nat</span>) :
-  <span class="arg">n</span> + <span class="arg">n</span> = <span class="num">2</span> * <span class="arg">n</span> := <span class="kw">by</span>
-  <span class="tactic">omega</span></code></pre><div class="goal-box"><div><span class="goal-icon">⊢</span><strong>Goal state</strong></div><span>no open goals</span><span class="success-label">✓ verified</span></div><div class="card-footer"><span class="success-dot"></span> Lean check passed <span class="footer-spacer"></span><span>Lean 4.37.1</span></div></div>
+            <article class="extract-card target-card hidden" id="targetCard">
+              <div class="card-header"><div class="toolbar-title"><span class="human-icon">Aa</span><span>Human proof</span><span class="mode-pill" id="targetModePill">STANDARD</span></div><div class="card-tools"><button class="icon-button" id="copyHumanButton" title="Copy human proof">⧉</button></div></div>
+              <div class="proof-content" id="humanOutput"></div>
+              <div class="card-footer"><span id="validationStatus"><span class="success-dot"></span> PASS · 0 violations</span><span class="footer-spacer"></span><button class="secondary-button" id="backToJustification">Back to justification</button></div>
+            </article>
           </section>
-          <div class="guardrail-banner"><span class="shield">◇</span><div><strong>Proof integrity is on</strong><span>Every human sentence is linked to source spans. Fallback prose, <code>sorry</code>, and custom axioms always stay visible.</span></div><button class="dismiss-button">×</button></div>
+          <div class="guardrail-banner"><span class="shield">◇</span><div><strong>Proof integrity is on</strong><span><code>sorry</code>, <code>admit</code>, and custom axioms remain visible. Human blocks stay linked to Lean IR step IDs.</span></div><button class="dismiss-button">×</button></div>
+          </div>
+
+          <section class="human-to-lean-grid hidden" id="humanToLeanPanel">
+            <article class="extract-card human-statement-card">
+              <div class="card-header">
+                <div class="toolbar-title"><span class="human-icon">Aa</span><span>Human statement</span></div>
+                <span class="status-chip">English / 中文</span>
+              </div>
+              <textarea id="humanProofInput" spellcheck="true" placeholder="For all natural numbers a and b, a + b = b + a.">For all natural numbers a and b, a + b = b + a.</textarea>
+              <div class="formalization-note">The backend proposes Lean from your statement, asks about missing details, and only marks code verified after a Lean check.</div>
+              <div class="card-footer human-input-footer">
+                <span>State the type and quantifiers explicitly</span>
+                <button class="primary-button" id="formalizeButton">Generate Lean <span>→</span></button>
+              </div>
+            </article>
+            <article class="extract-card lean-draft-card">
+              <div class="card-header">
+                <div class="toolbar-title"><span class="lean-icon">λ</span><span>Lean 4 output</span></div>
+                <div class="card-tools"><button class="icon-button" id="copyGeneratedLeanButton" title="Copy Lean" aria-label="Copy Lean" disabled>⧉</button></div>
+              </div>
+              <pre class="lean-draft-output" id="leanDraftOutput"></pre>
+              <div class="formalization-status" id="formalizationStatus" role="status" aria-live="polite">Add a theorem statement, then generate a Lean draft.</div>
+              <div class="card-footer">
+                <span class="footer-status" id="formalizationFooterStatus">Draft only · not kernel-verified</span>
+                <span class="footer-spacer"></span>
+                <button class="secondary-button" id="useGeneratedLeanButton" disabled>Use in Lean → Human</button>
+              </div>
+            </article>
+          </section>
         </div>
 
         <div class="workspace hidden" id="syncView"><div class="workspace-heading"><div><div class="eyebrow">PHASE 4 · INCREMENTAL SYNC</div><h1>Keep both sides<br /><em>in agreement.</em></h1><p>Edit Lean or human proof text and resolve conflicts with explicit choices.</p></div><button class="primary-button" id="createSyncButton">Create workspace <span>→</span></button></div><div class="sync-empty"><div class="empty-icon">↔</div><h2>No sync workspace yet</h2><p>Start with a Lean file and its human explanation to get linked edits, conflict resolution, and roundtrip checks.</p><button class="secondary-button" id="syncFromExampleButton">Use the example proof</button></div></div>
       </main>
     </div>
 
-    <aside class="drawer hidden" id="styleDrawer"><div class="drawer-header"><div><div class="eyebrow">PREFERENCES</div><h2>Style profile</h2></div><button class="icon-button" id="closeDrawer">×</button></div><p class="drawer-intro">Shape how translated proofs are written. Changes apply to future refinements.</p><label class="field-label">Exposition order<select id="expositionOrder"><option value="match_lean">Match Lean source</option><option value="forward">Forward</option><option value="backward">Backward</option></select></label><label class="field-label">Layout<select id="layoutSelect"><option value="flowing_paragraphs">Flowing paragraphs</option><option value="numbered_steps">Numbered steps</option><option value="structured_bullets">Structured bullets</option></select></label><label class="field-label">Lemma signposting<select id="signpostingSelect"><option value="explicit">Explicit</option><option value="minimal">Minimal</option></select></label><label class="field-label">Custom notes<textarea id="customNotes" placeholder="Add a preference for the proof writer…"></textarea></label><button class="primary-button full-width" id="saveStyleButton">Save profile</button><div class="drawer-note">Your profile is stored locally in <code>output/style/profile.json</code>.</div></aside>
+    <aside class="drawer hidden" id="styleDrawer">
+      <div class="drawer-header"><div><div class="eyebrow">PROFILE</div><h2>Workspace profile</h2></div><button class="icon-button" id="closeDrawer" aria-label="Close profile">×</button></div>
+      <div class="profile-summary"><span class="profile-avatar large" id="drawerProfileAvatar">G</span><div><strong id="drawerProfileName">Guest workspace</strong><small>Local profile</small></div></div>
+      <p class="drawer-intro">Shape how translated proofs are written. Changes apply to future refinements.</p>
+      <div class="profile-section-title">Nickname</div>
+      <label class="field-label">Edit nickname<input type="text" id="nicknameInput" maxlength="40" autocomplete="nickname" placeholder="Enter a nickname" /></label>
+      <div class="profile-section-title">Style profile</div>
+      <label class="field-label">Exposition order<select id="expositionOrder"><option value="match_lean">Match Lean source</option><option value="forward">Forward</option><option value="backward">Backward</option></select></label>
+      <label class="field-label">Layout<select id="layoutSelect"><option value="flowing_paragraphs">Flowing paragraphs</option><option value="numbered_steps">Numbered steps</option><option value="structured_bullets">Structured bullets</option></select></label>
+      <label class="field-label">Lemma signposting<select id="signpostingSelect"><option value="explicit">Explicit</option><option value="minimal">Minimal</option></select></label>
+      <label class="field-label">Custom notes<textarea id="customNotes" placeholder="Add a preference for the proof writer…"></textarea></label>
+      <button class="primary-button full-width" id="saveStyleButton">Save profile</button>
+      <div class="drawer-note">Your profile is stored locally in this browser.</div>
+    </aside>
+    <aside class="learn-drawer hidden" id="learnDrawer" aria-label="Learn about Lean Assistant">
+      <div class="drawer-header">
+        <div><div class="eyebrow">ABOUT THIS WORKBENCH</div><h2>Learn about</h2></div>
+        <button class="icon-button" id="closeLearnDrawer" aria-label="Close learn about">×</button>
+      </div>
+      <div class="learn-hero">
+        <span>Lean ↔ Human</span>
+        <strong>A bridge between formal proof and readable reasoning.</strong>
+      </div>
+      <div class="learn-feature">
+        <span>01</span>
+        <div><strong>Extract Lean spans</strong><p>Parse theorem declarations, tactic steps, goals, and source locations.</p></div>
+      </div>
+      <div class="learn-feature">
+        <span>02</span>
+        <div><strong>Justify every step</strong><p>Compare proof goals before and after each tactic, keeping evidence traceable.</p></div>
+      </div>
+      <div class="learn-feature">
+        <span>03</span>
+        <div><strong>Present human proof</strong><p>Turn Lean structure into clear, concise, or annotated natural-language explanations.</p></div>
+      </div>
+      <div class="learn-feature">
+        <span>04</span>
+        <div><strong>Preserve integrity</strong><p><span>Surface</span> <code>sorry</code>, <code>admit</code>, <span>and custom axioms instead of hiding incomplete proof.</span></p></div>
+      </div>
+      <div class="learn-feature">
+        <span>05</span>
+        <div><strong>Draft Lean from human statements</strong><p>Generate a Lean draft, ask about missing details, and require Lean validation before accepting it.</p></div>
+      </div>
+    </aside>
     <div class="toast" id="toast"></div>
     <script src="./app.js"></script>
   </body>
