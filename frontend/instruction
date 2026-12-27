@@ -1,0 +1,15 @@
+### English Version
+
+Backend integration is complete, with no changes to the page layout or styles.
+
+`app.js` is connected to the local API:
+- **Lean → Human**: displays extracted results, validation status, and clickable source-code links.
+- **Human → Lean**: presents clarification questions, drafts, and validation results. Further progress is allowed only after Lean validation passes.
+
+`server.py` provides the local server and endpoints for translation, validation, and style configuration. API keys are read only by the backend. `.gitignore` excludes the key file and generated directories.
+
+The relevant instructions in `index.html` have been updated, and startup documentation has been added to `lean_extractor_guide.md`. `styles.css` remains unchanged.
+
+**Verification results:** Python syntax checks passed, and all 6 backend tests passed. The clarification flow, validation status, and source-code linking were verified in the browser. No real model API was called, and no API keys were accessed.
+
+**Current limitations:** The directory is missing `lean_extractor/src/cli.py`, and the environment does not have Lean or Lake installed. Therefore, actual Lean → Human extraction currently returns a clear unavailable message. Model generation and kernel validation for Human → Lean have not yet been tested.
