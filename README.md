@@ -83,7 +83,7 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
 - **Browser:** Any current browser with JavaScript enabled
 - **Optional:** `curl` for health checks and API troubleshooting
 - **Optional LLM config:**
-  - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`)
+  - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-3.5-flash-lite`)
   - **OpenAI-compatible endpoint:** `OPENAI_BASE_URL`, `OPENAI_MODEL` (default `gpt-4o-mini`), and `OPENAI_API_KEY`
 
 ### 1. Install or verify Lean and build the extractor
@@ -268,7 +268,7 @@ The Lean extraction succeeded, but LLM refinement failed or failed fidelity vali
 
 **Human → Lean returns `404`**
 
-Restart `server.py` after pulling the latest code. The browser workbench uses the compatibility route `POST /api/formalize`, while the full session API uses `/api/formalize/start`, `/answer`, and `/synthesize`.
+Restart `server.py` after pulling the latest code. The browser workbench uses `POST /api/formalize` to clarify the statement, synthesize a full proof, and verify it. The session API also exposes `/api/formalize/start`, `/answer`, and `/synthesize` for stepwise workflows.
 
 ### 7. Run Unit & Benchmark Tests (No Lean or API Key Required)
 

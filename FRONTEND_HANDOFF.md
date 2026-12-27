@@ -321,6 +321,21 @@ Implemented using Python stdlib `http.server.ThreadingHTTPServer` (zero pip depe
 - Render `style_suggestions[]` where `status === "pending"` as dismissible toast/chips with **Accept / Dismiss** (backend never silently modifies `profile.json`).
 - Surface `alerts[]` prominently (`sorry_introduced`, `custom_axiom_introduced`, `header_weakened`, `stale_resolution`, `conflict_detected`, `verification_error`).
 
+### Phase 4 Frontend Workflow
+
+The **Sync workspace** sidebar view now creates and resumes a linked workspace through the Phase 4 API:
+
+1. Paste Lean source and optionally provide its human explanation. Leaving the explanation blank lets the backend generate it. The example button fills both inputs without starting a request.
+2. Create the workspace with `POST /api/sync/init`. The browser stores the active `workspace_id` locally and loads that workspace when the view is opened again.
+3. Edit either pane and explicitly sync it. Each edit includes the displayed `sync_version`; on `409`, reload the server copy and ask the user to reapply their edit rather than overwriting newer work.
+4. Use the workspace toolbar to refresh, run a roundtrip audit, or restore a selected snapshot. The audit report lists each issue; snapshots are selected by version.
+5. Review open conflicts and choose **Keep Human**, **Keep Lean**, or a manual merge. Resolve open clarification gaps with a listed answer or free-text response. Pending style suggestions require an explicit accept or dismiss action.
+6. Keep proof-integrity alerts and workspace status visible after every server response. They are returned in the workspace data and must not be inferred from a successful HTTP response alone.
+
+The active workspace identifier is stored under `proofflow_sync_workspace_id` in browser local storage. Workspace contents remain server-side in `output/sync/`; clearing browser storage only removes the browser's active-workspace pointer.
+
+The synced human-proof pane defaults to a rendered Markdown preview with MathJax support for `$...$`, `$$...$$`, `\(...\)`, and `\[...\]`; switch to **Edit** to change the original text. MathJax is loaded from jsDelivr, so when that CDN is unavailable the pane keeps the source readable and shows a math-rendering status. Workspace loading and mutating requests display an inline spinner and busy state.
+
 ---
 
 ## 7. Quick Test / Mock Data Tips for Frontend Dev

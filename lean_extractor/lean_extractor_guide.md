@@ -10,7 +10,7 @@ This guide documents the working **Phase 1 MVP** (`Lean 4 → Human Proof`) so b
 
 * **Python:** 3.10+ (zero third-party pip packages required; standard library only)
 
-* **Optional LLM configuration:** `GEMINI_API_KEY` (default model `gemini-2.5-flash`) or an OpenAI-compatible endpoint configured with `OPENAI_BASE_URL`, `OPENAI_MODEL`, and, when required, `OPENAI_API_KEY` (default OpenAI model: `gpt-4o-mini`)
+* **Optional LLM configuration:** `GEMINI_API_KEY` (default model `gemini-3.5-flash-lite`) or an OpenAI-compatible endpoint configured with `OPENAI_BASE_URL`, `OPENAI_MODEL`, and, when required, `OPENAI_API_KEY` (default OpenAI model: `gpt-4o-mini`)
 
 ### Build the Lean Extractor
 

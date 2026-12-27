@@ -18,6 +18,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from server import AppContext, create_server  # noqa: E402
+from lean_runner import VerificationResult  # noqa: E402
 from style_memory import default_profile, load_profile, suggest_style_updates  # noqa: E402
 from sync_diff import diff_lean_blocks, split_lean_theorems  # noqa: E402
 from sync_engine import (  # noqa: E402
@@ -43,6 +44,20 @@ theorem thm_b (n : Nat) : n + 0 = n := by
 theorem thm_c (P : Prop) (hp : P) : P := by
   exact hp
 """
+
+
+class AcceptingLeanBackend:
+    def __init__(self) -> None:
+        self.verified_code: list[str] = []
+
+    def verify_code(self, code: str, **kwargs: object) -> VerificationResult:
+        self.verified_code.append(code)
+        return VerificationResult(
+            success=True,
+            has_errors=False,
+            has_sorry="sorry" in code,
+            backend_name="test",
+        )
 
 
 class TestPhase4DiffAndSyncEngine(unittest.TestCase):
@@ -195,6 +210,7 @@ class TestPhase4HttpServer(unittest.TestCase):
                 out_root=Path(tmp) / "out",
                 style_path=Path(tmp) / "out" / "style" / "profile.json",
                 default_llm_backend="none",
+                lean_backend=AcceptingLeanBackend(),
             )
             srv = create_server("127.0.0.1", 0, ctx)
             port = srv.server_address[1]
@@ -205,6 +221,22 @@ class TestPhase4HttpServer(unittest.TestCase):
                 st, h = self._req(base, "GET", "/api/health")
                 self.assertEqual(st, 200)
                 self.assertEqual(h["status"], "ok")
+
+                # The browser compatibility route must return a synthesized proof,
+                # not the Phase 2 skeleton with a `sorry` body.
+                st, generated = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {"statement": "For all n : ℕ, n = n.", "backend": "none"},
+                )
+                self.assertEqual(st, 200)
+                self.assertEqual(generated["status"], "verified")
+                self.assertTrue(generated["verified"])
+                self.assertIn("rfl", generated["lean_source"])
+                self.assertNotIn("sorry", generated["lean_source"])
+                proof_file = Path(tmp) / "out" / "formalize" / f"{generated['session_id']}.proof.lean"
+                self.assertEqual(proof_file.read_text(encoding="utf-8"), generated["lean_source"])
 
                 # Style GET/PUT.
                 st, prof = self._req(base, "PUT", "/api/style", {"layout": "numbered_steps"})

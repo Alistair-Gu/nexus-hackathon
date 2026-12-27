@@ -23,7 +23,7 @@
 # Optional Environment Variables (used by `lean_extractor/src/llm_client.py`):
 #   1. Gemini backend (`--backend gemini`, or auto-selected if set):
 #      - GEMINI_API_KEY   (required for Gemini) Google Gemini API key
-#      - GEMINI_MODEL     (optional, default: gemini-2.5-flash)
+#      - GEMINI_MODEL     (optional, default: gemini-3.5-flash-lite)
 #
 #   2. OpenAI-compatible backend (`--backend openai`, or auto-selected if set):
 #      - OPENAI_BASE_URL  (optional, default: https://api.openai.com/v1)

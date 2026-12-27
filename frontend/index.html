@@ -27,7 +27,7 @@
 
         <button class="new-session" id="newSessionButton"><span>＋</span><b>New session</b><kbd>⌘ K</kbd></button>
 
-        <div class="sidebar-section">
+        <div class="sidebar-section workspace-nav">
           <div class="section-label">WORKSPACE</div>
           <button class="nav-item active" data-view="translate"><span class="nav-icon">∴</span><span class="nav-label">Workbench</span><span class="nav-arrow">›</span></button>
           <button class="nav-item" data-view="sync"><span class="nav-icon">↔</span><span class="nav-label">Sync workspace</span><span class="nav-arrow">›</span></button>
@@ -121,7 +121,7 @@ theorem double_zero (n : Nat) :
                 <span class="status-chip">English / 中文</span>
               </div>
               <textarea id="humanProofInput" spellcheck="true" placeholder="For all natural numbers a and b, a + b = b + a.">For all natural numbers a and b, a + b = b + a.</textarea>
-              <div class="formalization-note">The backend proposes Lean from your statement, asks about missing details, and only marks code verified after a Lean check.</div>
+              <div class="formalization-note">The backend synthesizes a Lean proof from your statement, asks about missing details, and only marks code verified after a Lean check.</div>
               <div class="card-footer human-input-footer">
                 <span>State the type and quantifiers explicitly</span>
                 <button class="primary-button" id="formalizeButton">Generate Lean <span>→</span></button>
@@ -133,9 +133,9 @@ theorem double_zero (n : Nat) :
                 <div class="card-tools"><button class="icon-button" id="copyGeneratedLeanButton" title="Copy Lean" aria-label="Copy Lean" disabled>⧉</button></div>
               </div>
               <pre class="lean-draft-output" id="leanDraftOutput"></pre>
-              <div class="formalization-status" id="formalizationStatus" role="status" aria-live="polite">Add a theorem statement, then generate a Lean draft.</div>
+              <div class="formalization-status" id="formalizationStatus" role="status" aria-live="polite">Add a theorem statement, then synthesize a Lean proof.</div>
               <div class="card-footer">
-                <span class="footer-status" id="formalizationFooterStatus">Draft only · not kernel-verified</span>
+                <span class="footer-status" id="formalizationFooterStatus">Proof not yet synthesized</span>
                 <span class="footer-spacer"></span>
                 <button class="secondary-button" id="useGeneratedLeanButton" disabled>Use in Lean → Human</button>
               </div>
@@ -143,7 +143,86 @@ theorem double_zero (n : Nat) :
           </section>
         </div>
 
-        <div class="workspace hidden" id="syncView"><div class="workspace-heading"><div><div class="eyebrow">PHASE 4 · INCREMENTAL SYNC</div><h1>Keep both sides<br /><em>in agreement.</em></h1><p>Edit Lean or human proof text and resolve conflicts with explicit choices.</p></div><button class="primary-button" id="createSyncButton">Create workspace <span>→</span></button></div><div class="sync-empty"><div class="empty-icon">↔</div><h2>No sync workspace yet</h2><p>Start with a Lean file and its human explanation to get linked edits, conflict resolution, and roundtrip checks.</p><button class="secondary-button" id="syncFromExampleButton">Use the example proof</button></div></div>
+        <div class="workspace hidden" id="syncView">
+          <div class="workspace-heading">
+            <div>
+              <div class="eyebrow">PHASE 4 · INCREMENTAL SYNC</div>
+              <h1>Keep both sides<br /><em>in agreement.</em></h1>
+              <p>Edit either representation, review conflicts, and audit proof integrity.</p>
+            </div>
+            <button class="secondary-button" id="createSyncButton">New workspace</button>
+          </div>
+
+          <div class="sync-loading hidden" id="syncLoadingNotice" role="status" aria-live="polite" aria-atomic="true">
+            <span class="sync-spinner" aria-hidden="true"></span>
+            <span id="syncLoadingText">Loading workspace…</span>
+          </div>
+
+          <section class="sync-setup" id="syncSetup">
+            <div class="sync-section-heading">
+              <div><h2>Link a Lean proof and its explanation</h2><p>Leave the human side blank to generate an initial explanation from Lean.</p></div>
+            </div>
+            <div class="sync-editor-grid">
+              <label class="sync-editor-card"><span>Lean source</span><textarea id="syncLeanSourceInput" spellcheck="false" placeholder="Paste a Lean theorem file"></textarea></label>
+              <label class="sync-editor-card"><span>Human proof <small>(optional)</small></span><textarea id="syncHumanSourceInput" placeholder="Paste Markdown or plain-language proof text"></textarea></label>
+            </div>
+            <div class="sync-setup-actions">
+              <button class="secondary-button" id="syncFromExampleButton">Use the example proof</button>
+              <button class="secondary-button hidden" id="cancelSyncSetupButton">Cancel</button>
+              <span class="sync-message" id="syncSetupMessage" role="status"></span>
+              <button class="primary-button" id="initializeSyncButton">Create linked workspace <span>→</span></button>
+            </div>
+          </section>
+
+          <section class="sync-workspace hidden" id="syncWorkspacePanel">
+            <div class="sync-overview extract-card">
+              <div class="sync-overview-main">
+                <span class="sync-status-pill" id="syncStatusPill">synced</span>
+                <strong id="syncVersionLabel">Version 1</strong>
+                <small><span>Workspace ID</span> <code id="syncWorkspaceId"></code></small>
+                <span class="sync-message" id="syncWorkspaceMessage" role="status"></span>
+              </div>
+              <div class="sync-toolbar-actions">
+                <button class="secondary-button" id="syncRefreshButton" data-sync-action="refresh">Refresh</button>
+                <button class="secondary-button" id="syncRoundtripButton" data-sync-action="roundtrip">Roundtrip check</button>
+                <select id="syncRollbackVersion" aria-label="Snapshot version"></select>
+                <button class="secondary-button" id="syncRollbackButton" data-sync-action="rollback">Restore snapshot</button>
+              </div>
+              <div class="sync-metrics" id="syncMetrics"></div>
+            </div>
+
+            <div class="sync-editors">
+              <article class="extract-card sync-editor-card">
+                <div class="card-header">
+                  <div class="toolbar-title"><span class="human-icon">Aa</span><span>Human proof</span></div>
+                  <div class="sync-preview-toggle" role="group" aria-label="Human proof view">
+                    <button type="button" class="active" data-human-view="preview" aria-pressed="true">Preview</button>
+                    <button type="button" data-human-view="edit" aria-pressed="false">Edit</button>
+                  </div>
+                </div>
+                <div class="sync-human-editor-pane hidden" id="syncHumanEditorPane">
+                  <textarea class="sync-textarea human-sync-textarea" id="syncHumanEditor" spellcheck="true" aria-label="Edit human proof"></textarea>
+                </div>
+                <div class="sync-human-preview" id="syncHumanPreview" aria-label="Rendered human proof"></div>
+                <p class="sync-math-status hidden" id="syncMathStatus" role="status"></p>
+                <div class="sync-editor-footer"><span id="syncHumanLinkSummary"></span><button class="primary-button" id="syncSaveHumanButton" data-sync-action="save-human">Sync human edits</button></div>
+              </article>
+              <article class="extract-card sync-editor-card">
+                <div class="card-header"><div class="toolbar-title"><span class="lean-icon">λ</span><span>Lean 4 source</span></div></div>
+                <textarea class="sync-textarea lean-sync-textarea" id="syncLeanEditor" spellcheck="false"></textarea>
+                <div class="sync-editor-footer"><span id="syncLeanLinkSummary"></span><button class="primary-button" id="syncSaveLeanButton" data-sync-action="save-lean">Sync Lean edits</button></div>
+              </article>
+            </div>
+
+            <div class="sync-panels-grid">
+              <section class="extract-card sync-panel-card"><div class="sync-panel-heading"><h2>Conflicts</h2><span id="syncConflictCount"></span></div><div id="syncConflicts"></div></section>
+              <section class="extract-card sync-panel-card"><div class="sync-panel-heading"><h2>Clarifications</h2><span id="syncGapCount"></span></div><div id="syncGaps"></div></section>
+              <section class="extract-card sync-panel-card"><div class="sync-panel-heading"><h2>Style suggestions</h2><span id="syncSuggestionCount"></span></div><div id="syncSuggestions"></div></section>
+              <section class="extract-card sync-panel-card"><div class="sync-panel-heading"><h2>Proof integrity alerts</h2><span id="syncAlertCount"></span></div><div id="syncAlerts"></div></section>
+            </div>
+            <section class="sync-roundtrip extract-card hidden" id="syncRoundtripReport" aria-live="polite"></section>
+          </section>
+        </div>
       </main>
     </div>
 
@@ -188,10 +267,22 @@ theorem double_zero (n : Nat) :
       </div>
       <div class="learn-feature">
         <span>05</span>
-        <div><strong>Draft Lean from human statements</strong><p>Generate a Lean draft, ask about missing details, and require Lean validation before accepting it.</p></div>
+        <div><strong>Synthesize Lean from human statements</strong><p>Generate a complete proof, ask about missing details, and require Lean validation before accepting it.</p></div>
       </div>
     </aside>
     <div class="toast" id="toast"></div>
+    <script>
+      window.MathJax = {
+        tex: {
+          processEnvironments: true,
+          inlineMath: [["$", "$"], ["\\(", "\\)"]],
+          displayMath: [["$$", "$$"], ["\\[", "\\]"]]
+        },
+        options: { skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"] },
+        startup: { typeset: false }
+      };
+    </script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

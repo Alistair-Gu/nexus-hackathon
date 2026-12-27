@@ -43,19 +43,23 @@ MODE_INSTRUCTIONS: dict[str, str] = {
         "- Produce a short, high-level proof sketch.\n"
         "- You may merge routine rewriting/simplification steps (`simp`, `rfl`, `rw`), "
         "but keep every hypothesis, case split, and `sorry`/custom-axiom warning visible.\n"
-        "- Cite the corresponding IR step IDs in brackets (e.g., `[thm_1.s1]`)."
+        "- Write complete, readable sentences. Do not write bullet lists or expose IR step IDs in the prose.\n"
+        "- Put every covered IR step ID only in the block's `ir_refs` array."
     ),
     "standard": (
         "Mode: STANDARD.\n"
         "- Produce a clear, textbook-quality mathematical proof.\n"
         "- Keep every hypothesis, subgoal, intermediate `have` claim, and justification.\n"
-        "- Cite every IR step ID covered by each sentence/block in brackets (e.g., `[thm_1.s1.1]`)."
+        "- Write connected paragraphs with complete sentences. Avoid labels such as `Step 1`, raw Lean tactics, "
+        "and bullet-style formatting unless they are genuinely needed.\n"
+        "- Put every IR step ID covered by a paragraph only in that block's `ir_refs` array."
     ),
     "annotated": (
         "Mode: ANNOTATED.\n"
         "- Produce textbook prose interleaved with exact Lean types, tactic snippets, "
         "and before/after goal states copied verbatim from the IR.\n"
-        "- Cite every IR step ID in brackets (e.g., `[thm_1.s1]`)."
+        "- Use short subsection labels only where they improve the reading experience.\n"
+        "- Put every IR step ID only in the block's `ir_refs` array."
     ),
 }
 
@@ -72,8 +76,10 @@ def _build_prompt(
         "1. Rely ONLY on the provided LoweredProof JSON. Do NOT invent steps, lemmas, or facts.\n"
         "2. Preserve all hypotheses, parameter names, quantifiers, and negations.\n"
         "3. Never hide `sorry`, `admit`, or custom axioms; disclose them prominently.\n"
-        "4. Cite real IR step IDs inline in brackets (e.g. `[thm_1.s1]`) for every claim.\n"
-        "5. Output ONLY valid JSON matching:\n"
+        "4. Do not print IR step IDs in the prose; place real IDs in each block's `ir_refs` array.\n"
+        "5. Prefer natural mathematical exposition over descriptions of tactic mechanics.\n"
+        "6. Output each theorem as readable paragraphs, not a list of extracted tactics.\n"
+        "7. Output ONLY valid JSON matching:\n"
         '   {"theorems": [{"id": "thm_1", "header": "...", "warnings": ["..."], '
         '"blocks": [{"text": "...", "ir_refs": ["thm_1.s1"]}]}]}\n'
     )
@@ -100,16 +106,15 @@ def _build_deterministic_fallback(lowered_data: dict[str, Any], mode: str, reaso
         blocks: list[dict[str, Any]] = []
         for s in steps:
             sid = str(s.get("ir_step_id") or s.get("id") or "")
-            indent = "  " * depth
-            line = f"{indent}- {s.get('text', '')} [{sid}]"
+            line = str(s.get("text", "")).strip()
             if mode == "annotated":
                 raw_tac = str(s.get("tactic_raw", "")).replace("\n", " ")
                 before = s.get("goals_before", [])
                 after = s.get("goals_after", [])
                 line += (
-                    f"\n{indent}  - Tactic: `{raw_tac}`"
-                    f"\n{indent}  - Before: `{before}`"
-                    f"\n{indent}  - After: `{after}`"
+                    f"\n\nLean tactic: `{raw_tac}`"
+                    f"\n\nBefore: `{before}`"
+                    f"\n\nAfter: `{after}`"
                 )
             blocks.append({"text": line, "ir_refs": [sid] if sid else []})
             blocks.extend(flatten_steps(s.get("children", []), depth + 1))
@@ -122,28 +127,25 @@ def _build_deterministic_fallback(lowered_data: dict[str, Any], mode: str, reaso
             {
                 "id": str(thm.get("id", "")),
                 "name": str(thm.get("name", "")),
-                "header": f"Theorem `{thm.get('name', '')}`: `{thm.get('statement', '')}`",
+                "header": str(thm.get("name", "") or thm.get("id", "Theorem")),
                 "warnings": warnings,
                 "blocks": blocks,
             }
         )
 
     md_lines = [
-        f"# Proof Translation (`{mode}` mode) — `{lowered_data.get('file', '')}`",
-        "",
-        f"> **Note (deterministic fallback):** {reason}",
+        f"# Proof translation",
         "",
     ]
     for thm in theorems_out:
         md_lines.append(f"## {thm['header']}")
         for w in thm["warnings"]:
-            md_lines.append(f"- **WARNING:** {w}")
-        md_lines.append("")
+            md_lines.append(f"**Open obligation:** {w}")
         if thm["blocks"]:
             for b in thm["blocks"]:
                 md_lines.append(b["text"])
         else:
-            md_lines.append("_No tactic steps recorded._")
+            md_lines.append("No tactic steps were recorded.")
         md_lines.append("")
 
     structured = {

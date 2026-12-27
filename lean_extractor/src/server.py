@@ -276,10 +276,6 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         answers = body.get("clarifications") or {}
                         for gid, answer in answers.items():
                             apply_answer(session, str(gid), answer, env_resolver=ctx.env_resolver)
-                        if not session.blocking_open_gaps():
-                            synthesize_skeleton(session)
-                            session.state = "HEADER_VERIFIED"
-                        session.save(sfile)
                     else:
                         if not statement:
                             self._send_json(400, {"error": "`statement` is required."})
@@ -288,31 +284,68 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         draft = parse_human_proof(statement, session_id=sid, backend=str(body.get("backend", ctx.default_llm_backend)), model=body.get("model"))
                         session = ClarificationSession(session_id=sid, draft_ir=draft)
                         refresh_gaps(session, env_resolver=ctx.env_resolver)
-                        if not session.blocking_open_gaps():
-                            synthesize_skeleton(session)
-                            session.state = "HEADER_VERIFIED"
-                        session.save(ctx.session_file(sid))
+
+                    outcome: dict[str, Any] | None = None
+                    blocking_gaps = session.blocking_open_gaps()
+                    if not blocking_gaps:
+                        synthesize_skeleton(session)
+                        proof_path = ctx.out_root / "formalize" / f"{session.session_id}.proof.lean"
+                        outcome = run_synthesis_and_repair(
+                            session,
+                            lean_backend=ctx.lean_backend,
+                            env_resolver=ctx.env_resolver,
+                            llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                            model=body.get("model"),
+                            out_path=proof_path,
+                        )
                     open_gaps = [gap for gap in session.gaps if gap.status == "open"]
+                    session.save(ctx.session_file(session.session_id))
+
+                    gap_payload = [
+                        {
+                            "id": gap.id,
+                            "category": gap.category,
+                            "question": gap.question,
+                            "choices": [
+                                {"value": option.id, "label": option.label, "description": option.patch}
+                                for option in gap.options
+                            ],
+                        }
+                        for gap in open_gaps
+                    ]
+                    if open_gaps:
+                        status = "needs_clarification"
+                        verified = False
+                        lean_source = ""
+                        validation = {"passed": False, "diagnostics": []}
+                    else:
+                        verified = bool(outcome and outcome.get("completed"))
+                        status = "verified" if verified else "validation_failed"
+                        lean_source = session.proof_code
+                        last_verification = session.last_verification or {}
+                        validation = {
+                            "passed": verified,
+                            "diagnostics": last_verification.get("diagnostics", []),
+                            "message": "" if verified else str(
+                                outcome.get("reason", "Proof synthesis or Lean verification failed.")
+                                if outcome
+                                else "Proof synthesis did not run."
+                            ),
+                        }
+                        if not validation["diagnostics"] and outcome and outcome.get("errors"):
+                            validation["diagnostics"] = [
+                                {"severity": "error", "message": str(error)}
+                                for error in outcome["errors"]
+                            ]
                     self._send_json(
                         200,
                         {
                             "session_id": session.session_id,
-                            "status": "needs_clarification" if open_gaps else "complete",
-                            "gaps": [
-                                {
-                                    "id": gap.id,
-                                    "category": gap.category,
-                                    "question": gap.question,
-                                    "choices": [
-                                        {"value": option.id, "label": option.label, "description": option.patch}
-                                        for option in gap.options
-                                    ],
-                                }
-                                for gap in open_gaps
-                            ],
-                            "lean_source": session.proof_code or session.skeleton_code or "",
-                            "verified": session.state == "COMPLETE",
-                            "validation": session.last_verification or {},
+                            "status": status,
+                            "gaps": gap_payload,
+                            "lean_source": lean_source,
+                            "verified": verified,
+                            "validation": validation,
                         },
                     )
                     return
