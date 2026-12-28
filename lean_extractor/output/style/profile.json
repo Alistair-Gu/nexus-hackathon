@@ -1,0 +1,18 @@
+{
+  "exposition_order": "match_lean",
+  "layout": "flowing_paragraphs",
+  "lemma_signposting": "explicit",
+  "base_case_style": "explicit_label",
+  "phrasing": {
+    "introduce_variable": "Let",
+    "introduce_assumption": "Assume",
+    "introduce_goal": "It suffices to show",
+    "induction": "We proceed by induction on",
+    "cases": "We consider cases on",
+    "contradiction": "This gives a contradiction",
+    "reflexivity": "This holds by reflexivity",
+    "simplification": "Simplifying yields",
+    "intermediate_claim": "We claim that"
+  },
+  "custom_notes": []
+}

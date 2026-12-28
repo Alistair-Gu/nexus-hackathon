@@ -2,17 +2,19 @@
 
 ## User Instructions
 
-1. Build the Lean extractor once with `cd lean_extractor && lake build`.
-2. Start the backend from the repository root on port `8765`:
+1. Build the Lean extractor once with `(cd lean_extractor && lake build)`. The parentheses keep your terminal in the repository root.
+2. Start the backend from the repository root on port `8765`(This start the backend without LLM. See "Start with an LLM" for LLM configuration. )
    ```bash
    python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend none
    ```
-3. Start the frontend in a second terminal:
+3. From the repository root (the directory containing this `README.md`), start the frontend in a second terminal:
    ```bash
    python3 -m http.server 4173 --directory frontend
    ```
 4. Open <http://127.0.0.1:4173> and choose **Extract proof** for Lean → Human or **Generate Lean** for Human → Lean.
 5. Use `--backend openai` or `--backend gemini` only after setting the matching provider credentials in the backend terminal. Never place API keys in frontend files.
+
+note: If you encounter any problem, please refer to "6. Troubleshooting the local servers"
 
 ### Start with an LLM
 
@@ -51,6 +53,9 @@ curl http://127.0.0.1:8765/api/health
 
 If the result is `401 Unauthorized`, the provider rejected the credential. Revoke exposed keys, create a replacement, verify it with the provider, and restart the backend from the same terminal where the environment variables were set.
 
+---
+
+## Introduction
 An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a strict **no-silent-assumptions** constraint: missing types, implicit hypotheses, ambiguous definitions, and unjustified steps pause for user clarification instead of being guessed.
 
 - **Phase 1 (Lean 4 → Human):** Exact `InfoTree` extraction, structured theorem binders, deterministic Proof IR & lowering, editable User Proof-Style Memory, optional LLM prose refinement, and strict fidelity validation.
@@ -257,6 +262,10 @@ kill <PID>
 **Frontend returns `404` or `501` for `/api/*`**
 
 The frontend is being served by Python’s static server, which cannot handle API requests. Keep `python3 -m http.server` on port `4173` and run `server.py` separately on port `8765`. Hard refresh the browser after frontend changes.
+
+**Frontend page returns `404 File not found`**
+
+The `frontend` directory argument is relative to the terminal’s current directory. Start the static server from the repository root (the directory containing this `README.md`), or change to that directory first. If you started it from `lean_extractor/`, Python will look for a nonexistent `lean_extractor/frontend/` directory.
 
 **Translation returns `503`**
 
