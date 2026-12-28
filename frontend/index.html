@@ -82,7 +82,7 @@
           <div id="leanToHumanPanel">
           <section class="extraction-grid" id="extractionGrid">
             <article class="extract-card lean-card">
-              <div class="card-header"><div class="toolbar-title"><span class="lean-icon">λ</span><span>Lean 4 source</span><span class="file-pill">example.lean</span></div><div class="card-tools"><button class="small-button" id="loadExampleButton">Load example</button><label class="small-button upload-button">Upload .lean<input type="file" id="leanFileInput" accept=".lean" /></label></div></div>
+              <div class="card-header"><div class="toolbar-title"><span class="lean-icon">λ</span><span>Lean 4 source</span><span class="file-pill" id="leanSourceName">example.lean</span></div><div class="card-tools"><button class="small-button" id="loadExampleButton">Load example</button><label class="small-button upload-button">Upload .lean<input type="file" id="leanFileInput" accept=".lean" /></label></div></div>
               <div class="editor-wrap"><div class="line-numbers" id="lineNumbers">1<br />2<br />3<br />4<br />5<br />6<br />7<br />8</div><textarea id="leanInput" spellcheck="false">theorem add_comm_example (a b : Nat) :
   a + b = b + a := by
   omega
@@ -118,7 +118,7 @@ theorem double_zero (n : Nat) :
             <article class="extract-card human-statement-card">
               <div class="card-header">
                 <div class="toolbar-title"><span class="human-icon">Aa</span><span>Human statement</span></div>
-                <span class="status-chip">English / 中文</span>
+                <div class="card-tools"><span class="status-chip">English / 中文</span><label class="small-button upload-button">Upload .md / .tex<input type="file" id="humanFileInput" accept=".md,.markdown,.tex,.latex,text/markdown,text/x-tex" /></label></div>
               </div>
               <textarea id="humanProofInput" spellcheck="true" placeholder="For all natural numbers a and b, a + b = b + a.">For all natural numbers a and b, a + b = b + a.</textarea>
               <div class="formalization-note">The backend synthesizes a Lean proof from your statement, asks about missing details, and only marks code verified after a Lean check.</div>

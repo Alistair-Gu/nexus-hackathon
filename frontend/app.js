@@ -126,6 +126,9 @@
     "Lean source": "Lean 源码",
     "Load example": "加载示例",
     "Upload .lean": "上传 .lean",
+    "Upload .md / .tex": "上传 .md / .tex",
+    "Choose a .lean, .md, or .tex file": "请选择 .lean、.md 或 .tex 文件",
+    "The selected file could not be read.": "无法读取所选文件。",
     "Translate proof": "翻译证明",
     "Markdown / LaTeX": "Markdown / LaTeX",
     "Ask, don’t assume": "先询问，不要猜测",
@@ -1513,19 +1516,12 @@ theorem double_zero (n : Nat) :
   });
   $("#loadExampleButton")?.addEventListener("click", () => {
     leanInput.value = exampleLean;
+    currentProofIr = null;
+    $("#leanSourceName").textContent = "example.lean";
     updateLineNumbers();
     showToast("Example loaded");
   });
-  $("#leanFileInput")?.addEventListener("change", async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".lean")) {
-      showToast("Choose a .lean file");
-      event.target.value = "";
-      return;
-    }
-    leanInput.value = await file.text();
-    updateLineNumbers();
+  function recordOpenedFile(file) {
     activeSessionName = file.name;
     $("#breadcrumbTitle").textContent = activeSessionName;
     sessions = [
@@ -1535,6 +1531,44 @@ theorem double_zero (n : Nat) :
     saveSessions();
     renderSessions();
     showToast(`${file.name} loaded`);
+  }
+  async function loadUploadedFile(event, acceptedExtensions, onLoad) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+    if (!acceptedExtensions.includes(extension)) {
+      showToast(acceptedExtensions.length === 1
+        ? `Choose a ${acceptedExtensions[0]} file`
+        : "Choose a .lean, .md, or .tex file");
+      input.value = "";
+      return;
+    }
+    let source;
+    try {
+      source = await file.text();
+    } catch {
+      showToast("The selected file could not be read.");
+      return;
+    } finally {
+      input.value = "";
+    }
+    onLoad(source, file);
+    recordOpenedFile(file);
+  }
+  $("#leanFileInput")?.addEventListener("change", (event) => {
+    loadUploadedFile(event, [".lean"], (source, file) => {
+      leanInput.value = source;
+      currentProofIr = null;
+      $("#leanSourceName").textContent = file.name;
+      updateLineNumbers();
+    });
+  });
+  $("#humanFileInput")?.addEventListener("change", (event) => {
+    loadUploadedFile(event, [".md", ".markdown", ".tex", ".latex"], (source) => {
+      humanInput.value = source;
+      humanInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
   });
 
   $("#translateButton")?.addEventListener("click", translateLean);
