@@ -11,7 +11,7 @@
    ```bash
    python3 -m http.server 4173 --directory frontend
    ```
-4. Open <http://127.0.0.1:4173> and choose **Extract proof** for Lean → Human or **Generate Lean** for Human → Lean. Upload `.lean` source in Lean → Human, or `.md`, `.markdown`, `.tex`, and `.latex` documents in Human → Lean.
+4. Open <http://127.0.0.1:4173> and choose **Extract proof** for Lean → Human or **Generate Lean** for Human → Lean. Upload `.lean` source in Lean → Human, or `.md`, `.markdown`, `.tex`, and `.latex` documents in Human → Lean. Recent sessions use the first Lean theorem name (or the uploaded filename) by default; select **•••** beside a session to rename it.
 5. Use `--backend openai` or `--backend gemini` only after setting the matching provider credentials in the backend terminal. Never place API keys in frontend files.
 
 note: If you encounter any problem, please refer to "6. Troubleshooting the local servers"

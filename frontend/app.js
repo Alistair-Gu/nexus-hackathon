@@ -595,25 +595,25 @@ theorem double_zero (n : Nat) :
       }
       const firstWord = firstSessionWord(session.name);
       item.innerHTML = `
-        <button type="button" class="session-open"><span class="session-name" data-session-icon="${escapeHtml(nicknameInitial(firstWord))}">${escapeHtml(firstWord)}</span><small>${escapeHtml(session.detail || "Local session")}</small></button>
+        <button type="button" class="session-open"><span class="session-name" data-session-icon="${escapeHtml(nicknameInitial(firstWord))}">${escapeHtml(session.name)}</span><small>${escapeHtml(session.detail || "Local session")}</small></button>
         <button type="button" class="session-edit" title="Rename session" aria-label="Rename session">•••</button>
       `;
       $(".session-open", item).addEventListener("click", () => {
-        $$(".session-item").forEach((node) => node.classList.remove("current"));
-        item.classList.add("current");
+        sessions.forEach((entry) => { entry.current = entry === session; });
         activeSessionName = session.name;
         $("#breadcrumbTitle").textContent = activeSessionName;
+        saveSessions();
+        renderSessions();
         showToast(`Opened ${activeSessionName}`);
       });
       $(".session-edit", item).addEventListener("click", (event) => {
         event.stopPropagation();
         const nextName = window.prompt(currentLanguage === "zh" ? "重命名会话" : "Rename session", session.name);
         if (!nextName?.trim()) return;
-        const previousName = session.name;
-        if (!sessions.length) sessions = [{ name: nextName.trim(), detail: session.detail || "Local session", current: true }];
-        else session.name = nextName.trim();
-        if (!sessions.length) activeSessionName = nextName.trim();
-        else if (activeSessionName === previousName || session.current) activeSessionName = nextName.trim();
+        const name = nextName.trim();
+        if (sessions.includes(session)) session.name = name;
+        else sessions = [{ ...session, name }];
+        if (session.current) activeSessionName = name;
         $("#breadcrumbTitle").textContent = activeSessionName;
         saveSessions();
         renderSessions();
@@ -753,8 +753,7 @@ theorem double_zero (n : Nat) :
   function addSessionFromLean(source) {
     const now = new Date();
     const detail = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const firstName = (source.match(/theorem\s+([A-Za-z0-9_']+)/) || [])[1];
-    activeSessionName = firstName ? `Proof · ${firstName}` : "Lean translation";
+    activeSessionName = sessionNameForSource(source);
     $("#breadcrumbTitle").textContent = activeSessionName;
     sessions = [
       { name: activeSessionName, detail, group: "Today", current: true },
@@ -762,6 +761,13 @@ theorem double_zero (n : Nat) :
     ].slice(0, 8);
     saveSessions();
     renderSessions();
+  }
+
+  function sessionNameForSource(source, fallback = "Untitled proof") {
+    const theoremName = String(source).match(
+      /^\s*(?:(?:private|protected)\s+)*(?:theorem|lemma)\s+([^\s:(]+)/m
+    )?.[1];
+    return theoremName || fallback;
   }
 
   let formalizeSessionId = null;
@@ -1521,11 +1527,12 @@ theorem double_zero (n : Nat) :
     updateLineNumbers();
     showToast("Example loaded");
   });
-  function recordOpenedFile(file) {
-    activeSessionName = file.name;
+  function recordOpenedFile(file, source) {
+    const fileLabel = file.name.replace(/\.[^.]+$/, "") || "Untitled proof";
+    activeSessionName = sessionNameForSource(source, fileLabel);
     $("#breadcrumbTitle").textContent = activeSessionName;
     sessions = [
-      { name: file.name, detail: "Opened just now", group: "Today", current: true },
+      { name: activeSessionName, detail: "Opened just now", group: "Today", current: true },
       ...sessions.map((session) => ({ ...session, current: false }))
     ].slice(0, 8);
     saveSessions();
@@ -1554,7 +1561,7 @@ theorem double_zero (n : Nat) :
       input.value = "";
     }
     onLoad(source, file);
-    recordOpenedFile(file);
+    recordOpenedFile(file, source);
   }
   $("#leanFileInput")?.addEventListener("change", (event) => {
     loadUploadedFile(event, [".lean"], (source, file) => {
