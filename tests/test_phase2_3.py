@@ -201,6 +201,22 @@ class TestPhase2BenchmarksAndEngine(unittest.TestCase):
         self.assertTrue(ver.success)
         self.assertEqual(session.state, "HEADER_VERIFIED")
 
+    def test_resolved_gap_is_not_reasked_after_reparsing_source(self) -> None:
+        source = "For all a, b : ℝ, a / b * b = a."
+        draft = parse_human_proof_offline(source, session_id="sess_resolved_gap")
+        session = ClarificationSession(session_id="sess_resolved_gap", draft_ir=draft)
+        refresh_gaps(session)
+
+        gap = next(g for g in session.blocking_open_gaps() if g.category == "implicit_hypothesis")
+        apply_answer(session, gap.id, "b ≠ 0")
+        resolved = next(g for g in session.gaps if g.id == gap.id)
+        self.assertEqual(resolved.status, "resolved")
+
+        reparsed = parse_human_proof_offline(source, session_id="sess_resolved_gap")
+        reparsed.theorems[0].id = draft.theorems[0].id
+        gaps = detect_gaps(reparsed, existing_gaps=session.gaps)
+        self.assertFalse(any(g.status == "open" and g.dedup_key == gap.dedup_key for g in gaps))
+
     def test_formalize_cli_pause_and_resume(self) -> None:
         cli = ROOT / "lean_extractor" / "src" / "formalize_cli.py"
         with tempfile.TemporaryDirectory() as tmp:

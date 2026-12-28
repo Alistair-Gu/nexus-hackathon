@@ -248,6 +248,70 @@ body.sidebar-collapsed .profile-button {
   place-items:center;
 }
 
+.session-menu {
+  position:absolute;
+  top:50%;
+  right:7px;
+  z-index:5;
+  transform:translateY(-50%);
+}
+
+.session-edit {
+  position:static;
+  display:grid;
+  width:28px;
+  height:28px;
+  place-items:center;
+  padding:0;
+  transform:none;
+  cursor:pointer;
+  list-style:none;
+  user-select:none;
+}
+
+.session-edit::-webkit-details-marker {
+  display:none;
+}
+
+.session-menu[open] .session-edit {
+  opacity:1;
+}
+
+.session-menu-options {
+  position:absolute;
+  top:calc(100% + 4px);
+  right:0;
+  min-width:132px;
+  padding:4px;
+  border:1px solid #e4e9e5;
+  border-radius:7px;
+  background:#fff;
+  box-shadow:0 8px 20px rgba(24,55,39,.14);
+}
+
+.session-menu-options button {
+  display:block;
+  width:100%;
+  padding:8px 10px;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:#53645a;
+  text-align:left;
+  font-size:12px;
+}
+
+.session-menu-options button:not(:disabled):hover {
+  transform:none;
+  box-shadow:none;
+  background:#f2f6f3;
+  filter:none;
+}
+
+body.sidebar-collapsed .session-menu {
+  display:none;
+}
+
 .learn-about {
   width:100%;
   min-height:58px;
@@ -660,9 +724,14 @@ body.sidebar-collapsed .workspace-nav .nav-icon {
   font:12px/1.55 'DM Sans',sans-serif;
 }
 
-.validation-details h3 {
-  margin:0;
+.validation-details summary {
+  cursor:pointer;
   font-size:13px;
+  font-weight:700;
+}
+
+.validation-details[open] summary {
+  margin-bottom:6px;
 }
 
 .validation-details-intro {

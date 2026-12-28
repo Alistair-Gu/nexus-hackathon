@@ -246,6 +246,13 @@
     "Collapse sidebar": "收起边栏",
     "Expand sidebar": "展开边栏",
     "Rename session": "重命名会话",
+    "Session options": "会话选项",
+    "Rename": "重命名",
+    "Delete": "删除",
+    "Delete this session?": "确定删除此会话吗？",
+    "Session deleted": "会话已删除",
+    "This session has no saved content.": "此会话没有已保存的内容。",
+    "Source loaded. Run extraction to view results.": "源码已载入。运行提取器以查看结果。",
     "Select an extraction step": "选择一个提取步骤",
     "no diagnostics": "无诊断",
     "✓ no diagnostics": "✓ 无诊断",
@@ -599,7 +606,7 @@ theorem double_zero (n : Nat) :
 
     const items = sessions.length
       ? sessions
-      : [{ name: "Untitled proof", detail: "Just now", current: true }];
+      : [{ name: "Untitled proof", detail: "Just now", current: true, placeholder: true }];
 
     const groups = [
       { key: "Today", label: "TODAY", items: [] },
@@ -618,40 +625,149 @@ theorem double_zero (n : Nat) :
       list.appendChild(heading);
 
       group.items.forEach((session) => {
-      const item = document.createElement("div");
-      item.className = "session-item";
-      if (session.current) {
-        item.classList.add("current");
-      }
-      const firstWord = firstSessionWord(session.name);
-      item.innerHTML = `
-        <button type="button" class="session-open"><span class="session-name" data-session-icon="${escapeHtml(nicknameInitial(firstWord))}">${escapeHtml(session.name)}</span><small>${escapeHtml(session.detail || "Local session")}</small></button>
-        <button type="button" class="session-edit" title="Rename session" aria-label="Rename session">•••</button>
-      `;
-      $(".session-open", item).addEventListener("click", () => {
-        sessions.forEach((entry) => { entry.current = entry === session; });
-        activeSessionName = session.name;
-        $("#breadcrumbTitle").textContent = activeSessionName;
-        saveSessions();
-        renderSessions();
-        showToast(`Opened ${activeSessionName}`);
-      });
-      $(".session-edit", item).addEventListener("click", (event) => {
-        event.stopPropagation();
-        const nextName = window.prompt(currentLanguage === "zh" ? "重命名会话" : "Rename session", session.name);
-        if (!nextName?.trim()) return;
-        const name = nextName.trim();
-        if (sessions.includes(session)) session.name = name;
-        else sessions = [{ ...session, name }];
-        if (session.current) activeSessionName = name;
-        $("#breadcrumbTitle").textContent = activeSessionName;
-        saveSessions();
-        renderSessions();
-        showToast(currentLanguage === "zh" ? "会话已重命名" : "Session renamed");
-      });
-      list.appendChild(item);
+        const item = document.createElement("div");
+        item.className = "session-item";
+        if (session.current) item.classList.add("current");
+        const firstWord = firstSessionWord(session.name);
+        const sessionMenu = session.placeholder ? "" : `
+          <details class="session-menu">
+            <summary class="session-edit" title="${escapeHtml(translateText("Session options"))}" aria-label="${escapeHtml(translateText("Session options"))}">•••</summary>
+            <div class="session-menu-options" role="menu">
+              <button type="button" class="session-rename" role="menuitem">${escapeHtml(translateText("Rename"))}</button>
+              <button type="button" class="session-delete" role="menuitem">${escapeHtml(translateText("Delete"))}</button>
+            </div>
+          </details>
+        `;
+        item.innerHTML = `
+          <button type="button" class="session-open"><span class="session-name" data-session-icon="${escapeHtml(nicknameInitial(firstWord))}">${escapeHtml(session.name)}</span><small>${escapeHtml(session.detail || "Local session")}</small></button>
+          ${sessionMenu}
+        `;
+        $(".session-open", item).addEventListener("click", () => openSession(session));
+        $(".session-rename", item)?.addEventListener("click", () => {
+          const nextName = window.prompt(translateText("Rename session"), session.name);
+          if (!nextName?.trim()) return;
+          const name = nextName.trim();
+          if (sessions.includes(session)) session.name = name;
+          else sessions = [{ ...session, name }];
+          if (session.current) activeSessionName = name;
+          $("#breadcrumbTitle").textContent = activeSessionName;
+          saveSessions();
+          renderSessions();
+          showToast(currentLanguage === "zh" ? "会话已重命名" : "Session renamed");
+        });
+        $(".session-delete", item)?.addEventListener("click", () => {
+          if (!window.confirm(translateText("Delete this session?"))) return;
+          const wasCurrent = session.current;
+          sessions = sessions.filter((entry) => entry !== session);
+          saveSessions();
+          renderSessions();
+          if (wasCurrent) resetWorkbench();
+          showToast(translateText("Session deleted"));
+        });
+        list.appendChild(item);
       });
     });
+  }
+
+  function openSession(session) {
+    sessions.forEach((entry) => { entry.current = entry === session; });
+    activeSessionName = session.name;
+    $("#breadcrumbTitle").textContent = activeSessionName;
+    saveSessions();
+    renderSessions();
+    switchView("translate");
+    switchDirection("lean-human");
+    $("#targetCard").classList.add("hidden");
+    $("#justificationCard").classList.remove("hidden");
+
+    leanInput.value = typeof session.source === "string" ? session.source : "";
+    proofMode = ["concise", "standard", "annotated"].includes(session.mode) ? session.mode : "standard";
+    $$(".proof-mode-button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.proofMode === proofMode);
+    });
+    $("#justificationModePill").textContent = proofMode.toUpperCase();
+    updateLineNumbers();
+
+    const result = session.result;
+    if (result?.refined?.theorems?.length) {
+      renderExtractionResult(result);
+      if (session.presented) presentHumanProof(result);
+      showToast(`Opened ${activeSessionName}`);
+      return;
+    }
+
+    currentProofIr = null;
+    const message = leanInput.value ? "Source loaded. Run extraction to view results." : "This session has no saved content.";
+    $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>◇</span><strong>${escapeHtml(translateText(message))}</strong><small>${escapeHtml(leanInput.value ? "Run the Lean extractor to build a traceable proof." : "")}</small></div>`;
+    $("#pipelineStatus").textContent = translateText(message);
+    showToast(leanInput.value ? `Opened ${activeSessionName}` : translateText("This session has no saved content."));
+  }
+
+  function renderExtractionResult(result) {
+    currentProofIr = result.ir || null;
+    const theorems = result.refined?.theorems || [];
+    const validation = result.validation || result.refined?.validation || {};
+    $("#justificationOutput").innerHTML = theorems.map((theorem, index) => {
+      const blocks = Array.isArray(theorem.blocks) ? theorem.blocks : [];
+      const warnings = Array.isArray(theorem.warnings) ? theorem.warnings : [];
+      return `
+        <div class="pipeline-step ${index === 0 ? "active" : "complete"}">
+          <span class="step-number">${index + 1}</span>
+          <div>
+            <strong>${escapeHtml(theorem.header || theorem.name || `Theorem ${index + 1}`)}</strong>
+            <small>${escapeHtml(`${blocks.length} proof block${blocks.length === 1 ? "" : "s"} linked to Lean steps.`)}</small>
+          </div>
+        </div>
+        ${warnings.map((warning) => `<div class="obligation-warning"><strong>Open obligation</strong><span>${escapeHtml(typeof warning === "string" ? warning : warning.message || "Proof obligation disclosed.")}</span></div>`).join("")}
+      `;
+    }).join("") + `
+      ${result.used_fallback ? `<div class="obligation-warning"><strong>Deterministic fallback</strong><span>LLM refinement was rejected; validated fallback prose is shown.${result.refined?.fallback_reason ? ` Reason: ${escapeHtml(result.refined.fallback_reason)}` : ""}</span></div>` : ""}
+      ${renderValidationDetails(validation)}
+      <button type="button" class="primary-button full-width" id="presentHumanProof">Present human proof <span>→</span></button>
+    `;
+
+    $("#presentHumanProof").addEventListener("click", () => {
+      presentHumanProof(result);
+      const activeSession = sessions.find((session) => session.current);
+      if (activeSession) {
+        activeSession.presented = true;
+        saveSessions();
+      }
+    });
+    $("#pipelineStatus").textContent = result.used_fallback ? "Validated fallback ready" : "Justification ready";
+    $("#diagnosticStatus").textContent = validation.passed
+      ? currentLanguage === "zh"
+        ? `✓ Lean 检查通过 · ${validation.warning_count || 0} 条警告`
+        : `✓ Lean checked · ${validation.warning_count || 0} warnings`
+      : currentLanguage === "zh" ? "⚠ 验证失败" : "⚠ validation failed";
+    $("#diagnosticStatus").className = validation.passed ? "success-label" : "warning-label";
+  }
+
+  function resetWorkbench() {
+    formalizeSessionId = null;
+    currentProofIr = null;
+    leanInput.value = "";
+    if (humanInput) humanInput.value = "";
+    $("#leanDraftOutput").textContent = "";
+    $("#formalizationStatus").className = "formalization-status";
+    $("#formalizationStatus").replaceChildren(document.createTextNode(translateText("Add a theorem statement, then synthesize a Lean proof.")));
+    $("#formalizationFooterStatus").textContent = "Proof not yet synthesized";
+    $("#copyGeneratedLeanButton").disabled = true;
+    $("#useGeneratedLeanButton").disabled = true;
+    updateLineNumbers();
+    activeSessionName = "New session";
+    $("#breadcrumbTitle").textContent = activeSessionName;
+    switchView("translate");
+    switchDirection("lean-human");
+    $("#targetCard")?.classList.add("hidden");
+    $("#justificationCard")?.classList.remove("hidden");
+    $("#justificationOutput").innerHTML = "";
+    $("#pipelineStatus").textContent = translateText("Waiting for source");
+    $("#diagnosticStatus").textContent = translateText("✓ no diagnostics");
+    $("#diagnosticStatus").className = "success-label";
+    sessions.forEach((entry) => { entry.current = false; });
+    saveSessions();
+    renderSessions();
   }
 
   function updateLineNumbers() {
@@ -680,39 +796,9 @@ theorem double_zero (n : Nat) :
         method: "POST",
         body: { source, mode: proofMode }
       });
-      currentProofIr = result.ir || null;
-      const theorems = result.refined?.theorems || [];
-      const validation = result.validation || result.refined?.validation || {};
-      if (!theorems.length) throw new Error("The extractor returned no theorem proof blocks.");
-
-      $("#justificationOutput").innerHTML = theorems.map((theorem, index) => {
-        const blocks = Array.isArray(theorem.blocks) ? theorem.blocks : [];
-        const warnings = Array.isArray(theorem.warnings) ? theorem.warnings : [];
-        return `
-          <div class="pipeline-step ${index === 0 ? "active" : "complete"}">
-            <span class="step-number">${index + 1}</span>
-            <div>
-              <strong>${escapeHtml(theorem.header || theorem.name || `Theorem ${index + 1}`)}</strong>
-              <small>${escapeHtml(`${blocks.length} proof block${blocks.length === 1 ? "" : "s"} linked to Lean steps.`)}</small>
-            </div>
-          </div>
-          ${warnings.map((warning) => `<div class="obligation-warning"><strong>Open obligation</strong><span>${escapeHtml(typeof warning === "string" ? warning : warning.message || "Proof obligation disclosed.")}</span></div>`).join("")}
-        `;
-      }).join("") + `
-        ${result.used_fallback ? `<div class="obligation-warning"><strong>Deterministic fallback</strong><span>LLM refinement was rejected; validated fallback prose is shown.${result.refined?.fallback_reason ? ` Reason: ${escapeHtml(result.refined.fallback_reason)}` : ""}</span></div>` : ""}
-        ${renderValidationDetails(validation)}
-        <button type="button" class="primary-button full-width" id="presentHumanProof">Present human proof <span>→</span></button>
-      `;
-
-      $("#presentHumanProof").addEventListener("click", () => presentHumanProof(result));
-      $("#pipelineStatus").textContent = result.used_fallback ? "Validated fallback ready" : "Justification ready";
-      $("#diagnosticStatus").textContent = validation.passed
-        ? currentLanguage === "zh"
-          ? `✓ Lean 检查通过 · ${validation.warning_count || 0} 条警告`
-          : `✓ Lean checked · ${validation.warning_count || 0} warnings`
-        : currentLanguage === "zh" ? "⚠ 验证失败" : "⚠ validation failed";
-      $("#diagnosticStatus").className = validation.passed ? "success-label" : "warning-label";
-      addSessionFromLean(source);
+      if (!result.refined?.theorems?.length) throw new Error("The extractor returned no theorem proof blocks.");
+      renderExtractionResult(result);
+      addSessionFromLean(source, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Backend translation failed.";
       $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>!</span><strong>Translation unavailable</strong><small>${escapeHtml(message)}</small></div>`;
@@ -781,11 +867,11 @@ theorem double_zero (n : Nat) :
     `;
 
     return `
-      <section class="validation-details" aria-label="${translateText("Validation details")}">
-        <h3>${translateText("Validation details")}</h3>
+      <details class="validation-details">
+        <summary>${translateText("Validation details")}</summary>
         <p class="validation-details-intro">${translateText("This is a fidelity check, not a Lean compile result. It checks whether the explanation preserves the source proof’s assumptions, theorems, and steps. Errors mean a required check failed; warnings identify details to review.")}</p>
         ${issueItems ? `<ul class="validation-issue-list">${issueItems}</ul>` : emptyMessage}
-      </section>
+      </details>
     `;
   }
 
@@ -846,13 +932,13 @@ theorem double_zero (n : Nat) :
     }
   }
 
-  function addSessionFromLean(source) {
+  function addSessionFromLean(source, result) {
     const now = new Date();
     const detail = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     activeSessionName = sessionNameForSource(source);
     $("#breadcrumbTitle").textContent = activeSessionName;
     sessions = [
-      { name: activeSessionName, detail, group: "Today", current: true },
+      { name: activeSessionName, detail, group: "Today", current: true, source, mode: proofMode, result },
       ...sessions.map((session) => ({ ...session, current: false }))
     ].slice(0, 8);
     saveSessions();
@@ -1579,23 +1665,7 @@ theorem double_zero (n : Nat) :
   }
 
   $("#newSessionButton")?.addEventListener("click", () => {
-    formalizeSessionId = null;
-    leanInput.value = "";
-    if (humanInput) humanInput.value = "";
-    $("#leanDraftOutput").textContent = "";
-    $("#formalizationStatus").className = "formalization-status";
-    $("#formalizationStatus").replaceChildren(document.createTextNode(translateText("Add a theorem statement, then synthesize a Lean proof.")));
-    $("#formalizationFooterStatus").textContent = "Proof not yet synthesized";
-    $("#copyGeneratedLeanButton").disabled = true;
-    $("#useGeneratedLeanButton").disabled = true;
-    updateLineNumbers();
-    activeSessionName = "New session";
-    $("#breadcrumbTitle").textContent = activeSessionName;
-    switchView("translate");
-    switchDirection("lean-human");
-    switchMode("lean-human");
-    $("#targetCard")?.classList.add("hidden");
-    $("#justificationCard")?.classList.remove("hidden");
+    resetWorkbench();
     showToast("New session created");
   });
 
@@ -1628,7 +1698,7 @@ theorem double_zero (n : Nat) :
     activeSessionName = sessionNameForSource(source, fileLabel);
     $("#breadcrumbTitle").textContent = activeSessionName;
     sessions = [
-      { name: activeSessionName, detail: "Opened just now", group: "Today", current: true },
+      { name: activeSessionName, detail: "Opened just now", group: "Today", current: true, source, mode: proofMode },
       ...sessions.map((session) => ({ ...session, current: false }))
     ].slice(0, 8);
     saveSessions();
@@ -1709,6 +1779,11 @@ theorem double_zero (n : Nat) :
   $("#backToJustification")?.addEventListener("click", () => {
     $("#targetCard").classList.add("hidden");
     $("#justificationCard").classList.remove("hidden");
+    const activeSession = sessions.find((session) => session.current);
+    if (activeSession) {
+      activeSession.presented = false;
+      saveSessions();
+    }
   });
 
   $("#profileButton")?.addEventListener("click", () => $("#styleDrawer").classList.remove("hidden"));

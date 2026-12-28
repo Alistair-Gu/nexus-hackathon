@@ -202,13 +202,13 @@ def _invalidate_stale_gaps(
     ws: SyncWorkspace,
     theorem_name: str,
 ) -> None:
-    """Drop resolved gaps whose underlying trigger expression changed, alerting the user."""
+    """Drop resolved gaps whose underlying trigger changed or disappeared."""
     kept = []
     for g in session.gaps:
         if g.dedup_key.startswith(f"{theorem_id}:") and g.status == "resolved":
             old_hash = old_trigger_map.get(g.dedup_key)
             new_hash = new_trigger_map.get(g.dedup_key)
-            if old_hash is not None and new_hash is not None and old_hash != new_hash:
+            if old_hash is not None and old_hash != new_hash:
                 _add_alert(
                     ws,
                     code="stale_resolution",

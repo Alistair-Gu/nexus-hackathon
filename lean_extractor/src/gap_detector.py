@@ -560,6 +560,12 @@ def detect_gaps(
                 )
             )
 
+    out.extend(
+        gap
+        for key, gap in preserved_by_key.items()
+        if gap.status == "resolved" and key not in seen_keys
+    )
+
     # Preserve verification-originated / header-change gaps.
     out.extend(extra_open_or_resolved)
 
