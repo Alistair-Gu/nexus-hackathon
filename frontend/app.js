@@ -254,6 +254,36 @@
     "Back to justification": "返回论证判断",
     "PASS": "通过",
     "0 violations": "0 个违规",
+    "Validation details": "验证详情",
+    "This is a fidelity check, not a Lean compile result. It checks whether the explanation preserves the source proof’s assumptions, theorems, and steps. Errors mean a required check failed; warnings identify details to review.": "这是保真检查，而非 Lean 编译结果。它检查说明是否保留源码证明中的假设、定理和步骤。错误表示必要检查未通过；警告表示有内容需要复核。",
+    "Error": "错误",
+    "Warning": "警告",
+    "Validator detail": "检查器详情",
+    "Theorem ID": "定理 ID",
+    "Lean steps": "Lean 步骤",
+    "No detailed findings were returned.": "检查器未返回详细结果。",
+    "Unknown proof-step reference": "未知证明步骤引用",
+    "The explanation references Lean step IDs that do not exist in the extracted proof.": "说明引用了提取结果中不存在的 Lean 步骤编号。",
+    "Missing proof-step links": "缺少证明步骤链接",
+    "The proof has extracted steps, but the explanation does not link to any of them.": "证明包含已提取的步骤，但说明没有关联到任何步骤。",
+    "Unfinished proof not disclosed": "未披露未完成的证明",
+    "The source contains `sorry` or `admit`, but the explanation does not disclose that the proof is unfinished.": "源码包含 `sorry` 或 `admit`，但说明没有披露证明尚未完成。",
+    "Unfinished step not linked": "未关联未完成的步骤",
+    "An unfinished proof step is missing its required source reference.": "未完成的证明步骤缺少必要的源码引用。",
+    "Custom axiom not disclosed": "未披露自定义公理",
+    "The theorem uses a non-standard axiom that is not mentioned in the explanation.": "定理使用了说明中未提及的非标准公理。",
+    "Theorem parameter may be missing": "定理参数可能缺失",
+    "A parameter or hypothesis from the Lean theorem may be omitted from the explanation.": "说明可能遗漏了 Lean 定理中的参数或假设。",
+    "Quantifier or negation may be unclear": "量词或否定可能不明确",
+    "The source statement includes a quantifier or negation that the explanation may not preserve.": "源码陈述包含的量词或否定可能未在说明中保留。",
+    "Theorem missing from explanation": "说明中缺少定理",
+    "A theorem in the Lean source is missing from the generated explanation.": "Lean 源码中的一个定理没有出现在生成的说明中。",
+    "Unsupported tactic claim": "策略说明缺少依据",
+    "The explanation claims a proof method that is not present in the theorem’s Lean steps.": "说明声称使用了某种证明方法，但该方法并未出现在定理的 Lean 步骤中。",
+    "Proof steps not referenced": "证明步骤未被引用",
+    "Some extracted Lean proof steps are not referenced by the explanation.": "说明未引用部分已提取的 Lean 证明步骤。",
+    "Unassigned unfinished proof not disclosed": "未披露未归属的未完成证明",
+    "Unassigned Lean steps contain `sorry` or `admit`, but the explanation does not disclose this.": "未归属的 Lean 步骤包含 `sorry` 或 `admit`，但说明没有披露。",
     "Ready to extract": "准备提取",
     "Run the Lean extractor to build a traceable proof.": "运行 Lean 提取器以构建可追踪的证明。",
     "Proof mode": "证明模式",
@@ -670,6 +700,7 @@ theorem double_zero (n : Nat) :
         `;
       }).join("") + `
         ${result.used_fallback ? `<div class="obligation-warning"><strong>Deterministic fallback</strong><span>LLM refinement was rejected; validated fallback prose is shown.${result.refined?.fallback_reason ? ` Reason: ${escapeHtml(result.refined.fallback_reason)}` : ""}</span></div>` : ""}
+        ${renderValidationDetails(validation)}
         <button type="button" class="primary-button full-width" id="presentHumanProof">Present human proof <span>→</span></button>
       `;
 
@@ -694,6 +725,70 @@ theorem double_zero (n : Nat) :
     }
   }
 
+  const validationIssueCopy = {
+    unknown_ir_ref: ["Unknown proof-step reference", "The explanation references Lean step IDs that do not exist in the extracted proof."],
+    missing_traceability: ["Missing proof-step links", "The proof has extracted steps, but the explanation does not link to any of them."],
+    hidden_sorry: ["Unfinished proof not disclosed", "The source contains `sorry` or `admit`, but the explanation does not disclose that the proof is unfinished."],
+    uncited_sorry_step: ["Unfinished step not linked", "An unfinished proof step is missing its required source reference."],
+    hidden_custom_axiom: ["Custom axiom not disclosed", "The theorem uses a non-standard axiom that is not mentioned in the explanation."],
+    dropped_binder: ["Theorem parameter may be missing", "A parameter or hypothesis from the Lean theorem may be omitted from the explanation."],
+    missing_theorem: ["Theorem missing from explanation", "A theorem in the Lean source is missing from the generated explanation."],
+    hallucinated_tactic: ["Unsupported tactic claim", "The explanation claims a proof method that is not present in the theorem’s Lean steps."],
+    uncovered_steps: ["Proof steps not referenced", "Some extracted Lean proof steps are not referenced by the explanation."],
+    hidden_unassigned_sorry: ["Unassigned unfinished proof not disclosed", "Unassigned Lean steps contain `sorry` or `admit`, but the explanation does not disclose this."]
+  };
+
+  function getValidationIssueCopy(code) {
+    if (validationIssueCopy[code]) return validationIssueCopy[code];
+    if (code.startsWith("missing_quantifier_")) {
+      return ["Quantifier or negation may be unclear", "The source statement includes a quantifier or negation that the explanation may not preserve."];
+    }
+    return [code.replaceAll("_", " "), "The validator reported a fidelity issue for this proof."];
+  }
+
+  function renderValidationDetails(validation) {
+    const violations = Array.isArray(validation.violations) ? validation.violations : [];
+    const hasIssues = violations.length > 0
+      || (validation.error_count || 0) > 0
+      || (validation.warning_count || 0) > 0
+      || validation.passed === false;
+    if (!hasIssues) return "";
+
+    const issueItems = violations.map((violation) => {
+      const severity = violation.severity === "error" ? "error" : "warning";
+      const [title, explanation] = getValidationIssueCopy(String(violation.code || ""));
+      const context = [];
+      if (violation.theorem_id) {
+        context.push(`<span><b>${translateText("Theorem ID")}:</b> <code>${escapeHtml(violation.theorem_id)}</code></span>`);
+      }
+      if (Array.isArray(violation.ir_refs) && violation.ir_refs.length) {
+        context.push(`<span><b>${translateText("Lean steps")}:</b> <code>${escapeHtml(violation.ir_refs.join(", "))}</code></span>`);
+      }
+      return `
+        <li class="validation-issue ${severity}">
+          <div class="validation-issue-heading">
+            <span class="validation-severity">${translateText(severity === "error" ? "Error" : "Warning")}</span>
+            <strong>${escapeHtml(translateText(title))}</strong>
+          </div>
+          <p>${escapeHtml(translateText(explanation))}</p>
+          ${violation.message ? `<p class="validation-issue-message"><b>${translateText("Validator detail")}:</b> ${escapeHtml(violation.message)}</p>` : ""}
+          ${context.length ? `<div class="validation-issue-context">${context.join("")}</div>` : ""}
+        </li>
+      `;
+    }).join("");
+    const emptyMessage = violations.length ? "" : `
+      <p class="validation-issue-message">${escapeHtml(validation.message || translateText("No detailed findings were returned."))}</p>
+    `;
+
+    return `
+      <section class="validation-details" aria-label="${translateText("Validation details")}">
+        <h3>${translateText("Validation details")}</h3>
+        <p class="validation-details-intro">${translateText("This is a fidelity check, not a Lean compile result. It checks whether the explanation preserves the source proof’s assumptions, theorems, and steps. Errors mean a required check failed; warnings identify details to review.")}</p>
+        ${issueItems ? `<ul class="validation-issue-list">${issueItems}</ul>` : emptyMessage}
+      </section>
+    `;
+  }
+
   function presentHumanProof(result) {
     if (!humanOutput) return;
     const theorems = result.refined?.theorems || [];
@@ -711,12 +806,13 @@ theorem double_zero (n : Nat) :
         }).join("")}
       `;
     }).join("");
-    humanOutput.innerHTML = contents;
+    humanOutput.innerHTML = contents + renderValidationDetails(validation);
     $("#targetModePill").textContent = proofMode.toUpperCase();
     $("#justificationCard").classList.add("hidden");
     $("#targetCard").classList.remove("hidden");
-    const violationCount = validation.error_count || 0;
-    const warningCount = validation.warning_count || 0;
+    const violations = Array.isArray(validation.violations) ? validation.violations : [];
+    const violationCount = validation.error_count ?? violations.filter((item) => item.severity === "error").length;
+    const warningCount = validation.warning_count ?? violations.filter((item) => item.severity === "warning").length;
     const validationSummary = currentLanguage === "zh"
       ? `${result.used_fallback ? "回退" : validation.passed ? "通过" : "失败"} · ${violationCount} 个违规项 · ${warningCount} 条警告`
       : `${result.used_fallback ? "FALLBACK" : validation.passed ? "PASS" : "FAIL"} · ${violationCount} violations · ${warningCount} warnings`;

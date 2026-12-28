@@ -625,3 +625,116 @@ body.sidebar-collapsed .sidebar-bottom .learn-about {
   body.sidebar-collapsed .sidebar-bottom .profile-button {
     order:0;
   }
+
+body.sidebar-collapsed .workspace-nav > .section-label,
+body.sidebar-collapsed .workspace-nav .nav-label,
+body.sidebar-collapsed .workspace-nav .nav-arrow {
+  display:none;
+}
+
+body.sidebar-collapsed .workspace-nav {
+  margin-top:8px;
+}
+
+body.sidebar-collapsed .workspace-nav .nav-item {
+  width:54px;
+  height:54px;
+  margin:0 auto 5px;
+  padding:0;
+  display:grid;
+  place-items:center;
+}
+
+body.sidebar-collapsed .workspace-nav .nav-icon {
+  width:auto;
+  font-size:19px;
+}
+
+.validation-details {
+  margin-top:26px;
+  padding:15px;
+  border:1px solid #e2e9e3;
+  border-radius:8px;
+  background:#fbfdfb;
+  color:#34483c;
+  font:12px/1.55 'DM Sans',sans-serif;
+}
+
+.validation-details h3 {
+  margin:0;
+  font-size:13px;
+}
+
+.validation-details-intro {
+  margin:6px 0 12px;
+  color:#68786f;
+  font-size:11px;
+}
+
+.validation-issue-list {
+  display:grid;
+  gap:8px;
+  margin:0;
+  padding:0;
+  list-style:none;
+}
+
+.validation-issue {
+  padding:10px 11px;
+  border:1px solid #e2e9e3;
+  border-left:3px solid #d29943;
+  border-radius:6px;
+  background:#fff;
+}
+
+.validation-issue.error {
+  border-left-color:#bd5c43;
+}
+
+.validation-issue-heading {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+
+.validation-severity {
+  color:#a16c2d;
+  font-size:9px;
+  font-weight:700;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+}
+
+.validation-issue.error .validation-severity {
+  color:#a94c36;
+}
+
+.validation-issue-heading strong {
+  color:#34483c;
+  font-size:11px;
+}
+
+.validation-issue p {
+  margin:5px 0 0;
+  color:#68786f;
+  font:11px/1.5 'DM Sans',sans-serif;
+}
+
+.validation-issue .validation-issue-message {
+  color:#43564a;
+}
+
+.validation-issue-context {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px 14px;
+  margin-top:7px;
+  color:#7a887f;
+  font-size:10px;
+}
+
+.validation-issue-context code {
+  color:#315d47;
+  font:10px 'DM Mono',monospace;
+  overflow-wrap:anywhere;
+}
