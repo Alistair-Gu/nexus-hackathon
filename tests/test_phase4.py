@@ -18,6 +18,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from server import AppContext, create_server  # noqa: E402
+from env_resolver import EnvResolver  # noqa: E402
 from lean_runner import VerificationResult  # noqa: E402
 from style_memory import default_profile, load_profile, suggest_style_updates  # noqa: E402
 from sync_diff import diff_lean_blocks, split_lean_theorems  # noqa: E402
@@ -212,6 +213,23 @@ class TestPhase4HttpServer(unittest.TestCase):
                 default_llm_backend="none",
                 lean_backend=AcceptingLeanBackend(),
             )
+            ctx.env_resolver = EnvResolver()
+            ctx.env_resolver.upsert_entries(
+                [
+                    {
+                        "name": "Nat.add_comm",
+                        "kind": "theorem",
+                        "module": "Init.Data.Nat.Basic",
+                        "signature": "∀ (n m : Nat), n + m = m + n",
+                    },
+                    {
+                        "name": "Nat.add_comm_helper",
+                        "kind": "def",
+                        "module": "Test",
+                        "signature": "Nat → Nat",
+                    },
+                ]
+            )
             srv = create_server("127.0.0.1", 0, ctx)
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -221,6 +239,20 @@ class TestPhase4HttpServer(unittest.TestCase):
                 st, h = self._req(base, "GET", "/api/health")
                 self.assertEqual(st, 200)
                 self.assertEqual(h["status"], "ok")
+
+                st, search = self._req(base, "GET", "/api/env/search?q=add_comm&kind=theorem")
+                self.assertEqual(st, 200)
+                self.assertEqual([item["name"] for item in search["results"]], ["Nat.add_comm"])
+
+                st, clarification = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {"statement": "For all x, y, x + y = y + x.", "backend": "none"},
+                )
+                self.assertEqual(st, 200)
+                self.assertEqual(clarification["status"], "needs_clarification")
+                self.assertTrue(clarification["gaps"][0]["trigger_text"])
 
                 # The browser compatibility route must return a synthesized proof,
                 # not the Phase 2 skeleton with a `sorry` body.
@@ -290,6 +322,7 @@ class TestPhase4HttpServer(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+                ctx.env_resolver.close()
 
 
 if __name__ == "__main__":

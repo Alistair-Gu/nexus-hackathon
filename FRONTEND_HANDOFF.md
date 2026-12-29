@@ -50,6 +50,7 @@ python3 lean_extractor/src/cli.py <path/to/File.lean> \
     --mode concise \
     --backend openai
   ```
+  The browser receives refined prose by default from `/api/translate`; do not add a separate refine toggle. When the browser's mode or style profile changes after extraction, it calls `POST /api/refine` with the cached `lowered` object and replaces the displayed prose and validation result.
 
 ### 2.2 Phase 2 & 3: Human Proof / LaTeX → Lean 4 (`formalize_cli.py`)
 
@@ -306,7 +307,7 @@ Implemented using Python stdlib `http.server.ThreadingHTTPServer` (zero pip depe
 | `POST` | `/api/formalize/start` | Phase 2/3 start session |
 | `POST` | `/api/formalize/{id}/answer` | Answer gaps & re-check |
 | `POST` | `/api/formalize/{id}/synthesize` | **Code Synthesizer:** Phase 3 Lean body synthesis, verification, and repair |
-| `GET` | `/api/env/search?q=...` | `EnvResolver.search(q)` autocomplete |
+| `GET` | `/api/env/search?q=...&kind=theorem` | Ranked declaration/lemma suggestions; `kind` optionally filters results |
 | `POST` | `/api/sync/init` | Create linked `SyncWorkspace` (`output/sync/<id>.json`) |
 | `GET` | `/api/sync/{id}` | Fetch workspace, links, conflicts, alerts, `style_suggestions[]`, metrics |
 | `GET` | `/api/sync/{id}/roundtrip` | Run `roundtrip_check` (disclosure & link alignment audit) |
@@ -314,6 +315,11 @@ Implemented using Python stdlib `http.server.ThreadingHTTPServer` (zero pip depe
 | `POST` | `/api/sync/{id}/resolve` | Resolve either `{ conflict_id, resolution: "keep_human" \| "keep_lean" \| "merge_manual" }` or `{ gap_id, answer }` |
 | `POST` | `/api/sync/{id}/rollback` | Restore snapshot by `{ target_sync_version }` |
 | `POST` | `/api/sync/{id}/style-suggestion` | `{ suggestion_id, action: "accept" \| "dismiss" }` (opt-in Style Memory updates) |
+
+### Browser refinement and lemma suggestions
+
+- Lean → Human output is refined by default through `/api/translate`. Refinement is not presented as a separate UI action. Mode or style changes reuse the cached `lowered` proof via `/api/refine`, without rerunning Lean extraction.
+- Human → Lean requests lemma suggestions only while displaying clarification gaps, and only for `ambiguous_definition`, `multiple_mathlib_matches`, and `unjustified_step`. Query `/api/env/search` with the gap's `trigger_text`, `kind=theorem`, and a small result limit; selecting a candidate fills that gap's answer. If no environment index is configured, show that suggestions are unavailable but leave clarification usable.
 
 ### Phase 4 UI Behavior Checklist
 - Always send `expected_sync_version` on `/api/sync/{id}/edit`; on HTTP `409`, refresh workspace before retrying.

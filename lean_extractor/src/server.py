@@ -119,10 +119,17 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             if path == "/api/env/search":
                 q = (qs.get("q") or [""])[0]
                 limit = int((qs.get("limit") or ["8"])[0])
+                kind_filter = (qs.get("kind") or [None])[0]
                 if ctx.env_resolver is None:
                     self._send_json(200, {"query": q, "results": [], "note": "No env_index configured."})
                     return
-                self._send_json(200, {"query": q, "results": ctx.env_resolver.search(q, limit=limit)})
+                self._send_json(
+                    200,
+                    {
+                        "query": q,
+                        "results": ctx.env_resolver.search(q, limit=limit, kind_filter=kind_filter),
+                    },
+                )
                 return
 
             m = re.match(r"^/api/sync/([^/]+)$", path)
@@ -306,6 +313,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             "id": gap.id,
                             "category": gap.category,
                             "question": gap.question,
+                            "trigger_text": gap.trigger_text,
                             "choices": [
                                 {"value": option.id, "label": option.label, "description": option.patch}
                                 for option in gap.options

@@ -467,6 +467,8 @@ theorem double_zero (n : Nat) :
   let activeSessionName = "New session";
   let proofMode = "standard";
   let currentProofIr = null;
+  let currentExtractionResult = null;
+  let refinementSequence = 0;
 
   function firstSessionWord(value) {
     const cleaned = String(value || "")
@@ -702,6 +704,7 @@ theorem double_zero (n : Nat) :
   }
 
   function openSession(session) {
+    refinementSequence += 1;
     sessions.forEach((entry) => { entry.current = entry === session; });
     activeSessionName = session.name;
     $("#breadcrumbTitle").textContent = activeSessionName;
@@ -718,10 +721,12 @@ theorem double_zero (n : Nat) :
       button.classList.toggle("active", button.dataset.proofMode === proofMode);
     });
     $("#justificationModePill").textContent = proofMode.toUpperCase();
+    $("#targetModePill").textContent = proofMode.toUpperCase();
     updateLineNumbers();
 
     const result = session.result;
     if (result?.refined?.theorems?.length) {
+      result.mode = proofMode;
       renderExtractionResult(result);
       if (session.presented) presentHumanProof(result);
       showToast(`Opened ${activeSessionName}`);
@@ -729,6 +734,7 @@ theorem double_zero (n : Nat) :
     }
 
     currentProofIr = null;
+    currentExtractionResult = null;
     const message = leanInput.value ? "Source loaded. Run extraction to view results." : "This session has no saved content.";
     $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>◇</span><strong>${escapeHtml(translateText(message))}</strong><small>${escapeHtml(leanInput.value ? "Run the Lean extractor to build a traceable proof." : "")}</small></div>`;
     $("#pipelineStatus").textContent = translateText(message);
@@ -736,6 +742,7 @@ theorem double_zero (n : Nat) :
   }
 
   function renderExtractionResult(result) {
+    currentExtractionResult = result;
     currentProofIr = result.ir || null;
     const theorems = result.refined?.theorems || [];
     const validation = result.validation || result.refined?.validation || {};
@@ -776,8 +783,10 @@ theorem double_zero (n : Nat) :
   }
 
   function resetWorkbench() {
+    refinementSequence += 1;
     formalizeSessionId = null;
     currentProofIr = null;
+    currentExtractionResult = null;
     leanInput.value = "";
     if (humanInput) humanInput.value = "";
     $("#leanDraftOutput").textContent = "";
@@ -819,6 +828,9 @@ theorem double_zero (n : Nat) :
 
     $("#justificationCard").classList.remove("hidden");
     $("#targetCard").classList.add("hidden");
+    refinementSequence += 1;
+    currentExtractionResult = null;
+    const requestedMode = proofMode;
     $("#pipelineStatus").textContent = "Validating and extracting Lean source";
     $("#diagnosticStatus").textContent = "Checking with Lean";
     $("#diagnosticStatus").className = "";
@@ -826,11 +838,13 @@ theorem double_zero (n : Nat) :
     try {
       const result = await apiRequest("/api/translate", {
         method: "POST",
-        body: { source, mode: proofMode }
+        body: { source, mode: requestedMode }
       });
       if (!result.refined?.theorems?.length) throw new Error("The extractor returned no theorem proof blocks.");
+      result.mode = requestedMode;
       renderExtractionResult(result);
       addSessionFromLean(source, result);
+      if (proofMode !== requestedMode) await refineCurrentProof();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Backend translation failed.";
       $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>!</span><strong>Translation unavailable</strong><small>${escapeHtml(message)}</small></div>`;
@@ -840,6 +854,50 @@ theorem double_zero (n : Nat) :
       showToast(message);
     } finally {
       $("#translateButton").disabled = false;
+    }
+  }
+
+  async function refineCurrentProof() {
+    const sourceResult = currentExtractionResult;
+    if (!sourceResult?.lowered) return;
+
+    const requestedMode = proofMode;
+    const requestSequence = ++refinementSequence;
+    const wasPresented = !$("#targetCard").classList.contains("hidden");
+    try {
+      const refinement = await apiRequest("/api/refine", {
+        method: "POST",
+        body: { lowered: sourceResult.lowered, mode: requestedMode }
+      });
+      if (
+        requestSequence !== refinementSequence ||
+        sourceResult !== currentExtractionResult ||
+        requestedMode !== proofMode
+      ) return;
+      if (!refinement.refined?.theorems?.length) {
+        throw new Error("The refiner returned no proof blocks.");
+      }
+
+      const updatedResult = { ...sourceResult, ...refinement, mode: requestedMode };
+      const activeSession = sessions.find((session) => session.current);
+      if (activeSession?.result === sourceResult) {
+        activeSession.result = updatedResult;
+        activeSession.mode = requestedMode;
+        saveSessions();
+      }
+      renderExtractionResult(updatedResult);
+      if (wasPresented) presentHumanProof(updatedResult);
+    } catch (error) {
+      if (requestSequence !== refinementSequence || sourceResult !== currentExtractionResult) return;
+      proofMode = sourceResult.mode || "standard";
+      $$(".proof-mode-button").forEach((button) => {
+        button.classList.toggle("active", button.dataset.proofMode === proofMode);
+      });
+      $("#justificationModePill").textContent = proofMode.toUpperCase();
+      $("#targetModePill").textContent = proofMode.toUpperCase();
+      const message = error instanceof Error ? error.message : "Proof refinement failed.";
+      $("#pipelineStatus").textContent = "Refinement failed; the previous explanation remains available.";
+      showToast(message);
     }
   }
 
@@ -1078,6 +1136,13 @@ theorem double_zero (n : Nat) :
           answer.dataset.gapKey = key;
           answer.setAttribute("aria-label", question);
           card.appendChild(answer);
+          if (
+            typeof gap === "object" &&
+            gap &&
+            ["ambiguous_definition", "multiple_mathlib_matches", "unjustified_step"].includes(category)
+          ) {
+            addLemmaSuggestions(gap, answer, card, text);
+          }
           clarificationList.appendChild(card);
         });
         assumptions.forEach((assumption) => {
@@ -1140,6 +1205,77 @@ theorem double_zero (n : Nat) :
       showToast(message);
     } finally {
       $("#formalizeButton").disabled = false;
+    }
+  }
+
+  async function addLemmaSuggestions(gap, answer, card, statement) {
+    const query = String(gap.trigger_text || gap.question || statement || "").trim();
+    if (!query) return;
+
+    const panel = document.createElement("div");
+    const heading = document.createElement("small");
+    heading.className = "gap-category";
+    heading.textContent = translateText("Suggested lemmas");
+    const message = document.createElement("small");
+    message.textContent = translateText("Searching the Lean declaration index…");
+    const list = document.createElement("div");
+    list.className = "suggestion-list";
+    panel.append(heading, message, list);
+    card.appendChild(panel);
+
+    try {
+      const result = await apiRequest(
+        `/api/env/search?q=${encodeURIComponent(query)}&limit=8&kind=theorem`
+      );
+      if (!panel.isConnected) return;
+      const suggestions = Array.isArray(result.results)
+        ? result.results.filter((item) => item?.is_theorem === true || item?.kind === "theorem")
+        : [];
+      if (!suggestions.length) {
+        message.textContent = result.note
+          ? `Lemma suggestions unavailable: ${result.note}`
+          : translateText("No matching lemmas found.");
+        return;
+      }
+
+      message.textContent = "";
+      suggestions.forEach((suggestion) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "suggestion-option";
+        const name = document.createElement("span");
+        name.textContent = suggestion.name;
+        const detail = document.createElement("small");
+        detail.textContent = suggestion.signature || suggestion.module || "";
+        button.append(name, detail);
+        button.addEventListener("click", () => {
+          if (answer instanceof HTMLSelectElement) {
+            let option = Array.from(answer.options).find((item) => item.value === suggestion.name);
+            if (!option) {
+              option = document.createElement("option");
+              option.value = suggestion.name;
+              option.textContent = suggestion.name;
+              answer.appendChild(option);
+            }
+            answer.value = suggestion.name;
+          } else {
+            answer.value = suggestion.name;
+          }
+          answer.dispatchEvent(new Event("input", { bubbles: true }));
+          answer.dispatchEvent(new Event("change", { bubbles: true }));
+          list.querySelectorAll(".suggestion-option").forEach((item) => {
+            const selected = item === button;
+            item.classList.toggle("selected", selected);
+            item.setAttribute("aria-pressed", String(selected));
+          });
+        });
+        button.setAttribute("aria-pressed", "false");
+        list.appendChild(button);
+      });
+    } catch (error) {
+      if (!panel.isConnected) return;
+      const detail = error instanceof Error ? error.message : "Lemma search failed.";
+      message.textContent = `Lemma suggestions unavailable: ${detail}`;
     }
   }
 
@@ -1716,12 +1852,16 @@ theorem double_zero (n : Nat) :
   });
 
   leanInput?.addEventListener("input", () => {
+    refinementSequence += 1;
     currentProofIr = null;
+    currentExtractionResult = null;
     updateLineNumbers();
   });
   $("#loadExampleButton")?.addEventListener("click", () => {
     leanInput.value = exampleLean;
+    refinementSequence += 1;
     currentProofIr = null;
+    currentExtractionResult = null;
     $("#leanSourceName").textContent = "example.lean";
     updateLineNumbers();
     showToast("Example loaded");
@@ -1765,7 +1905,9 @@ theorem double_zero (n : Nat) :
   $("#leanFileInput")?.addEventListener("change", (event) => {
     loadUploadedFile(event, [".lean"], (source, file) => {
       leanInput.value = source;
+      refinementSequence += 1;
       currentProofIr = null;
+      currentExtractionResult = null;
       $("#leanSourceName").textContent = file.name;
       updateLineNumbers();
     });
@@ -1806,6 +1948,7 @@ theorem double_zero (n : Nat) :
       $$(".proof-mode-button").forEach((node) => node.classList.toggle("active", node === button));
       $("#justificationModePill").textContent = proofMode.toUpperCase();
       showToast(`${proofMode[0].toUpperCase()}${proofMode.slice(1)} mode selected`);
+      void refineCurrentProof();
     });
   });
 
@@ -1855,6 +1998,7 @@ theorem double_zero (n : Nat) :
       $("#styleDrawer").classList.add("hidden");
       if (drawerNote) drawerNote.textContent = "Your profile is stored locally in this browser.";
       showToast("Style profile saved");
+      void refineCurrentProof();
     } catch (error) {
       const message = error instanceof Error ? translateText(error.message) : "Backend style profile could not be saved.";
       if (drawerNote) drawerNote.textContent = `Saved in this browser, but backend sync failed: ${message}`;

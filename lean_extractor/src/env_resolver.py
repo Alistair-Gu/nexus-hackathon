@@ -15,6 +15,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -66,11 +67,12 @@ class EnvResolver:
         self.db_path = Path(db_path) if str(db_path) != ":memory:" else None
         self.ambiguity_margin = ambiguity_margin
         self.reranker = reranker
+        self._lock = threading.RLock()
         if self.db_path is not None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(self.db_path))
+            self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         else:
-            self._conn = sqlite3.connect(":memory:")
+            self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
@@ -103,13 +105,19 @@ class EnvResolver:
         self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     def count(self) -> int:
-        row = self._conn.execute("SELECT COUNT(*) FROM declarations").fetchone()
-        return int(row[0]) if row else 0
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) FROM declarations").fetchone()
+            return int(row[0]) if row else 0
 
     def upsert_entries(self, entries: list[dict[str, Any]], source_scope: str = "library") -> int:
+        with self._lock:
+            return self._upsert_entries(entries, source_scope)
+
+    def _upsert_entries(self, entries: list[dict[str, Any]], source_scope: str) -> int:
         """Insert or replace declaration records and sync the FTS5 index."""
         inserted = 0
         cur = self._conn.cursor()
@@ -214,6 +222,15 @@ class EnvResolver:
         query: str,
         limit: int = 8,
         kind_filter: str | None = None,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._search(query, limit, kind_filter)
+
+    def _search(
+        self,
+        query: str,
+        limit: int,
+        kind_filter: str | None,
     ) -> list[dict[str, Any]]:
         """Return ranked declarations matching `query` with normalized `score`."""
         q = query.strip()
