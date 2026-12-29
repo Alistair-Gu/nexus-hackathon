@@ -1,4 +1,4 @@
 __pycache__/
 *.py[cod]
 .lake/
-.DS_Store/
+.DS_Store

@@ -289,56 +289,7 @@ python3 -m unittest discover -s tests -v
 
 ## Project Layout
 
-```text
-.
-├── README.md
-├── FRONTEND_HANDOFF.md           # Full JSON contracts & UI integration guide
-├── frontend/                     # Dependency-free browser workbench
-│   ├── index.html                # Application shell and proof workflow markup
-│   ├── styles.css                # Responsive visual system and editor surfaces
-│   └── app.js                    # UI state, API calls, and keyboard interactions
-├── requirements.txt              # Python/Lean prerequisites & env vars (zero pip deps)
-├── benchmarks/
-│   ├── phase2_gap_suite/         # Incomplete & complete statement benchmarks
-│   ├── phase3_synthesis_suite/   # Adversarial anti-cheat & triage cases
-│   └── phase4_sync_suite/        # Cosmetic, conflict, drift & concurrency cases
-├── tests/
-│   ├── test_phase2_3.py          # Phase 1 regression + Phase 2/3 tests (11 tests)
-│   └── test_phase4.py            # Phase 4 sync & HTTP API tests (7 tests)
-└── lean_extractor/
-    ├── lean-toolchain            # Pinned Lean 4 version (v4.37.1)
-    ├── lean-toolchain.txt        # Symlink -> lean-toolchain
-    ├── lakefile.lean             # Builds `extract` and `env_index`
-    ├── Extract.lean              # InfoTree, structured binders, axioms/sorry, spans
-    ├── EnvIndex.lean             # Declaration JSONL dumper for Mathlib/local indexing
-    ├── lean_extractor_guide.md   # Phase 1 technical & Lean v4.37.1 gotchas
-    ├── examples/                 # Demo.lean + 01..05 Lean example files
-    └── src/
-        ├── llm_client.py         # Shared Gemini / OpenAI-compatible HTTP client
-        ├── lean_runner.py        # Shared `extract` runner & cold Lean JSON backend
-        ├── lean_repl.py          # Persistent `lake env lean --server` LSP backend
-        ├── ir_builder.py         # Raw extractor JSON -> nested Proof IR
-        ├── lowerer.py            # Deterministic Proof IR -> English outline
-        ├── style_memory.py       # Editable User Proof-Style Memory profile & CLI
-        ├── validator.py          # Fidelity, missing-theorem & hallucination gatekeeper
-        ├── refiner.py            # LLM prose refiner + retry + fallback
-        ├── cli.py                # Phase 1 CLI (Lean -> Human)
-        ├── draft_ir.py           # Phase 2/3 schemas & ClarificationSession state
-        ├── human_parser.py       # LaTeX/Markdown/English -> DraftIR extractor
-        ├── gap_detector.py       # Deterministic gap checker & unbound-var guard
-        ├── clarification_engine.py # Patch application, history & re-check loop
-        ├── skeleton_synthesizer.py # Deterministic header + sorry skeleton builder
-        ├── env_resolver.py       # Cached SQLite FTS5 index & ambiguity detector
-        ├── error_triage.py       # Mechanical vs. semantic diagnostic classifier
-        ├── proof_synthesizer.py  # Body-only tactic synthesis (respects header lock)
-        ├── repair_loop.py        # Bounded repair + header-lock & placeholder audits
-        ├── formalize_cli.py      # Phase 2/3 CLI (Human -> Lean)
-        ├── sync_ir.py            # Phase 4 SyncWorkspace schemas & semantic hashing
-        ├── sync_diff.py          # Deterministic diff, 3-way conflicts & splicing
-        ├── sync_engine.py        # Incremental sync, stale-gap invalidation & rollback
-        ├── sync_cli.py           # Phase 4 CLI (init/edit/resolve/rollback/roundtrip)
-        └── server.py             # Stdlib ThreadingHTTPServer API for Phases 1–4
-```
+See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the current directory map and the role of each major component.
 
 ---
 
@@ -362,5 +313,6 @@ output/
 ## Further Reading
 
 - **[FRONTEND_HANDOFF.md](FRONTEND_HANDOFF.md)** — UI layout, session state machine, exit codes, and complete JSON contracts for frontend integration.
+- **[PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)** — Directory map and frontend/backend capability coverage.
 - **[lean_extractor/lean_extractor_guide.md](lean_extractor/lean_extractor_guide.md)** — Lean 4 `v4.37.1` implementation notes and Phase 1 gotchas.
 - **[lean_proof_translator_outline.md](lean_proof_translator_outline.md)** — High-level program design outline.
