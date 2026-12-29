@@ -807,3 +807,4 @@ body.sidebar-collapsed .workspace-nav .nav-icon {
   font:10px 'DM Mono',monospace;
   overflow-wrap:anywhere;
 }
+.math-renderer-status{margin-top:12px;color:#9a6b2f;font:11px/1.5 'DM Sans',sans-serif}

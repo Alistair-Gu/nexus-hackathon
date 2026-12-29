@@ -517,6 +517,38 @@ theorem double_zero (n : Nat) :
       .replace(/\n/g, "<br>");
   }
 
+  function containsMathNotation(value) {
+    return /(?:\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|displaymath)\})/.test(String(value || ""));
+  }
+
+  function renderHumanOutputMath() {
+    if (!humanOutput || !containsMathNotation(humanOutput.textContent)) return;
+
+    let status = $(".math-renderer-status", humanOutput);
+    if (typeof window.MathJax?.typesetPromise !== "function") {
+      if (!status) {
+        status = document.createElement("div");
+        status.className = "math-renderer-status";
+        status.setAttribute("role", "status");
+        humanOutput.appendChild(status);
+      }
+      status.textContent = translateText(mathRendererLoadComplete
+        ? "Mathematical notation could not be rendered."
+        : "Math renderer is loading…");
+      return;
+    }
+
+    status?.remove();
+    window.MathJax.typesetPromise([humanOutput]).catch((error) => {
+      console.error("MathJax could not render the translated human proof.", error);
+      const failure = document.createElement("div");
+      failure.className = "math-renderer-status";
+      failure.setAttribute("role", "status");
+      failure.textContent = translateText("Mathematical notation could not be rendered.");
+      humanOutput.appendChild(failure);
+    });
+  }
+
   function showToast(message) {
     if (!toast) return;
     let localized = translateText(message);
@@ -879,6 +911,7 @@ theorem double_zero (n : Nat) :
     if (!humanOutput) return;
     const theorems = result.refined?.theorems || [];
     const validation = result.validation || result.refined?.validation || {};
+    window.MathJax?.typesetClear?.([humanOutput]);
     const contents = theorems.map((theorem, index) => {
       const blocks = Array.isArray(theorem.blocks) ? theorem.blocks : [];
       const warnings = Array.isArray(theorem.warnings) ? theorem.warnings : [];
@@ -893,6 +926,7 @@ theorem double_zero (n : Nat) :
       `;
     }).join("");
     humanOutput.innerHTML = contents + renderValidationDetails(validation);
+    renderHumanOutputMath();
     $("#targetModePill").textContent = proofMode.toUpperCase();
     $("#justificationCard").classList.add("hidden");
     $("#targetCard").classList.remove("hidden");
@@ -1386,8 +1420,7 @@ theorem double_zero (n : Nat) :
       : `<p class="sync-preview-empty">${escapeHtml(translateText("No human proof text to preview."))}</p>`;
 
     const mathStatus = $("#syncMathStatus");
-    const containsMath = /(?:\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|displaymath)\})/.test(source);
-    if (!containsMath) {
+    if (!containsMathNotation(source)) {
       mathStatus.classList.add("hidden");
       return;
     }
@@ -1896,6 +1929,7 @@ theorem double_zero (n : Nat) :
   window.addEventListener("load", () => {
     mathRendererLoadComplete = true;
     if (syncHumanProofView === "preview") renderSyncHumanPreview();
+    if (!$("#targetCard").classList.contains("hidden")) renderHumanOutputMath();
   });
 
   function loadSyncExample() {
