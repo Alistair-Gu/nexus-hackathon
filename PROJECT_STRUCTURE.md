@@ -49,8 +49,51 @@
 
 Lean build products (`lean_extractor/.lake/`) and Python bytecode caches are generated locally and ignored by Git.
 
+## Workflow at a glance
+
+The workbench supports two translation directions and a separate linked-sync workflow:
+
+```mermaid
+flowchart TD
+    A([Open workbench]) --> B{Choose workflow}
+
+    B -->|Lean to Human| C[Submit Lean source]
+    C --> D[POST /api/translate<br/>Extract IR and render proof]
+    D --> E[Show human proof and linked Lean source]
+    E --> F{Change mode or style?}
+    F -->|Yes| G[POST /api/refine<br/>Reuse cached lowered proof]
+    G --> E
+    F -->|No| Z([Done])
+
+    B -->|Human to Lean| H[Submit human proof or LaTeX]
+    H --> I[POST /api/formalize/start<br/>Parse and detect gaps]
+    I --> J{Blocking gaps open?}
+    J -->|Yes| K[Show clarification prompts]
+    K --> L[Collect answers<br/>POST formalize answer endpoint]
+    L --> I
+    J -->|No| M[Build and verify locked theorem header]
+    M --> N{Header verified?}
+    N -->|No| O[Show diagnostics]
+    N -->|Yes| P[Show Lean skeleton]
+    P --> Q{Generate full proof?}
+    Q -->|No| Z
+    Q -->|Yes| R[POST formalize synthesize endpoint<br/>Synthesize proof body]
+    R --> S[Verify proof with Lean]
+    S --> T{Proof verified?}
+    T -->|Yes| U[Show complete proof]
+    U --> Z
+    T -->|Mechanical error| V[Bounded mechanical repair]
+    V --> S
+    T -->|Semantic error| W[Show clarification or diagnostics]
+    W --> I
+
+    B -->|Keep both sides in sync| X[Create or reopen sync workspace]
+    X --> Y[Edit, resolve conflicts or gaps,<br/>audit roundtrip, or restore snapshot]
+    Y --> X
+```
+
 ## Backend capabilities without a dedicated frontend control
 
 The primary backend (`lean_extractor/src/server.py`) has a resumable Human → Lean session flow at `POST /api/formalize/start`, `POST /api/formalize/{id}/answer`, and `POST /api/formalize/{id}/synthesize`. The browser instead uses the compatibility `POST /api/formalize` route, which performs the workflow in one request. The staged endpoints are not called directly by the UI.
 
-`GET /api/env/search` provides declaration/lemma search, and `POST /api/refine` rerenders an existing lowered proof without rerunning Lean extraction; neither is called by the browser. The alternate `frontend/server.py` additionally implements `POST /api/validate`, but the browser does not call it (the primary `/api/formalize` route validates generated proofs server-side). That alternate server does not implement the sync API. The sync workspace and style endpoints on the primary backend are integrated into the UI.
+
