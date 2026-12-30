@@ -94,6 +94,42 @@ flowchart TD
     Y --> X
 ```
 
+### Phase 4 Sync Workspace Workflow
+
+The overview above compresses workspace actions into a loop. This detail shows how the same workspace is loaded, updated, and reused until the user leaves:
+
+```mermaid
+flowchart TD
+    A([Open Sync view]) --> B{Saved workspace ID?}
+    B -->|Yes| C[Load workspace from API]
+    B -->|No| D[Enter Lean source and optional explanation]
+    C --> E{Workspace found?}
+    E -->|No| D
+    E -->|Yes| G[Render workspace, version, and alerts]
+    D --> F[POST /api/sync/init]
+    F --> H[Save active workspace ID locally]
+    H --> G
+
+    G --> I{Choose action}
+    I -->|Edit either side| J[POST edit with expected_sync_version]
+    J --> K{HTTP 409 version conflict?}
+    K -->|Yes| L[Reload latest version<br/>Ask user to reapply edit]
+    L --> I
+    K -->|No| M[Render returned workspace]
+    I -->|Resolve conflict or gap| N[Submit explicit resolution]
+    I -->|Accept or dismiss style suggestion| O[Submit explicit choice]
+    N --> M
+    O --> M
+    I -->|Run audit| P[GET roundtrip report]
+    P --> Q[Show audit results<br/>Keep workspace open]
+    Q --> I
+    I -->|Rollback| R[POST selected snapshot version]
+    R --> M
+    M --> I
+    I -->|Refresh| C
+    I -->|Leave| S([Workspace remains persisted])
+```
+
 ## Backend capabilities without a dedicated frontend control
 
 The primary backend (`lean_extractor/src/server.py`) has a resumable Human → Lean session flow at `POST /api/formalize/start`, `POST /api/formalize/{id}/answer`, and `POST /api/formalize/{id}/synthesize`. The browser instead uses the compatibility `POST /api/formalize` route, which performs the workflow in one request. The staged endpoints are not called directly by the UI.
