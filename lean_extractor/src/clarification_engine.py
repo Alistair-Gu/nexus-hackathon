@@ -179,6 +179,25 @@ def apply_answer(
     gap = next((g for g in session.gaps if g.id == gap_id), None)
     if gap is None:
         raise KeyError(f"Unknown gap ID: {gap_id!r}")
+    replacement_header: str | None = None
+    if gap.category == "header_change_request":
+        if not isinstance(answer, dict) or answer.get("kind") != "replace_header":
+            raise ValueError(
+                "This header gap requires {kind: 'replace_header', header_code: '...'}."
+            )
+        header_code = str(answer.get("header_code", "")).strip()
+        if not header_code:
+            raise ValueError("Replacement header must not be empty.")
+        from skeleton_synthesizer import parse_replacement_header
+
+        replacement_header = parse_replacement_header(header_code)[0]
+        thm = _find_theorem(session.draft_ir, gap.target_ref)
+        if thm is None:
+            raise ValueError("Could not identify the theorem for this header replacement.")
+        current_lock = session.header_locks.get(thm.id)
+        if current_lock and replacement_header == current_lock.header_code:
+            raise ValueError("Edit the proposed header before applying it as a replacement.")
+        session.header_overrides[thm.id] = replacement_header
 
     patch: dict[str, Any] = {}
     if isinstance(answer, dict):
@@ -192,7 +211,7 @@ def apply_answer(
             kind = str(patch.get("resolution_kind", "option"))
         resolution = GapResolution(
             kind=kind,
-            value=answer.get("value"),
+            value=replacement_header if replacement_header is not None else answer.get("value"),
             option_id=opt_id,
             target_step_id=answer.get("target_step_id") or patch.get("target_step_id"),
             axiom_name=answer.get("axiom_name"),
@@ -287,7 +306,7 @@ def escalate_semantic_error(
             GapOption(id=o["id"], label=o["label"], patch=dict(o.get("patch", {})))
             for o in (options or [])
         ],
-        allow_free_text=True,
+        allow_free_text=category != "header_change_request",
     )
     session.gaps.append(gap)
     session.state = "AWAITING_USER_CLARIFICATION"

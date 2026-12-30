@@ -136,6 +136,126 @@ def build_theorem_header(thm: DraftTheorem) -> tuple[str, list[dict[str, str]], 
     return header, binders_meta, goal_expr
 
 
+def _find_top_level_token(text: str, token: str) -> int:
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    closers = set(pairs.values())
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in pairs:
+            stack.append(pairs[char])
+        elif char in closers:
+            if not stack or stack.pop() != char:
+                raise ValueError("Replacement header has unbalanced delimiters.")
+        elif not stack and text.startswith(token, index):
+            if token != ":" or index + 1 == len(text) or text[index + 1] != "=":
+                return index
+    if stack or in_string:
+        raise ValueError("Replacement header has unbalanced delimiters or string literals.")
+    return -1
+
+
+def _find_top_level_colon(text: str) -> int:
+    return _find_top_level_token(text, ":")
+
+
+def _parse_header_binders(binder_block: str) -> list[dict[str, str]]:
+    binders: list[dict[str, str]] = []
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    index = 0
+    while index < len(binder_block):
+        if binder_block[index].isspace():
+            index += 1
+            continue
+        opener = binder_block[index]
+        if opener not in pairs:
+            raise ValueError("Replacement header binders must use Lean binder groups.")
+        stack = [pairs[opener]]
+        in_string = False
+        escaped = False
+        end = index + 1
+        while end < len(binder_block) and stack:
+            char = binder_block[end]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in pairs:
+                stack.append(pairs[char])
+            elif char in pairs.values():
+                if stack.pop() != char:
+                    raise ValueError("Replacement header has unbalanced binder delimiters.")
+            end += 1
+        if stack or in_string:
+            raise ValueError("Replacement header has an unclosed binder group.")
+
+        content = binder_block[index + 1:end - 1].strip()
+        colon = _find_top_level_colon(content)
+        binder_info = {"(": "explicit", "{": "implicit", "[": "instance"}[opener]
+        if colon < 0:
+            if opener != "[" or not content:
+                raise ValueError("Each replacement binder must specify its type.")
+            binders.append({"name": "_inst", "type": content, "binder_info": binder_info})
+        else:
+            names = content[:colon].split()
+            type_expr = content[colon + 1:].strip()
+            if not names or not type_expr or any(
+                re.fullmatch(r"(?:[^\W\d]|_)[\w']*", name, re.UNICODE) is None
+                for name in names
+            ):
+                raise ValueError("Replacement header contains an unsupported binder.")
+            binders.extend(
+                {"name": name, "type": type_expr, "binder_info": binder_info}
+                for name in names
+            )
+        index = end
+    return binders
+
+
+def parse_replacement_header(header_code: str) -> tuple[str, str, list[dict[str, str]], str]:
+    """Validate and normalize one user-approved theorem header."""
+    if "--" in header_code or "/-" in header_code:
+        raise ValueError("Replacement header cannot contain Lean comments.")
+    header = " ".join(header_code.split())
+    match = re.match(
+        r"^(?:(?:private|protected)\s+)?(?:theorem|lemma)\s+"
+        r"([A-Za-z_][A-Za-z0-9_'.]*)\b",
+        header,
+    )
+    if match is None:
+        raise ValueError("Replacement must be a single Lean `theorem` or `lemma` header.")
+    if re.search(r"\b(?:sorry|admit|axiom)\b", header):
+        raise ValueError("Replacement header cannot introduce `sorry`, `admit`, or `axiom`.")
+
+    remainder = header[match.end():]
+    colon = _find_top_level_colon(remainder)
+    if colon < 0:
+        raise ValueError("Replacement header is missing the theorem statement separator `:`.")
+    if _find_top_level_token(remainder[colon + 1:], ":=") >= 0:
+        raise ValueError("Provide only the theorem header, without a proof body.")
+    binders = _parse_header_binders(remainder[:colon].strip())
+    goal_expr = remainder[colon + 1:].strip()
+    if not goal_expr:
+        raise ValueError("Replacement header must include a theorem statement after `:`.")
+    return header, match.group(1), binders, goal_expr
+
+
 def _render_file_preamble(draft: DraftIR, session: ClarificationSession) -> list[str]:
     lines: list[str] = []
     for imp in draft.imports:
@@ -180,19 +300,23 @@ def synthesize_skeleton(
     for t_idx, thm in enumerate(session.draft_ir.theorems):
         if t_idx > 0:
             lines.append("")
-        header, binders_meta, goal_expr = build_theorem_header(thm)
+        override = session.header_overrides.get(thm.id)
+        if override:
+            header, thm_name, binders_meta, goal_expr = parse_replacement_header(override)
+        else:
+            header, binders_meta, goal_expr = build_theorem_header(thm)
+            thm_name = _sanitize_ident(thm.suggested_name, thm.id or "theorem_draft")
         start_line = len(lines) + 1
         lines.append(f"{header} := by")
         lines.append(f"  -- [SKELETON PLACEHOLDER — theorem body not yet synthesized]")
         lines.append(f"  sorry")
         end_line = len(lines)
 
-        thm_name = _sanitize_ident(thm.suggested_name, thm.id or "theorem_draft")
         header_locks[thm.id] = HeaderLock(
             theorem_id=thm.id,
             name=thm_name,
             binders=binders_meta,
-            elaborated_type=header.split(":", 1)[1].strip() if ":" in header else goal_expr,
+            elaborated_type=goal_expr,
             conclusion=goal_expr,
             header_code=header,
             sha256=make_header_hash(thm_name, binders_meta, goal_expr),

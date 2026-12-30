@@ -15,8 +15,8 @@ SRC = ROOT / "lean_extractor" / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from clarification_engine import apply_answer, refresh_gaps  # noqa: E402
-from draft_ir import ClarificationSession, HeaderLock, make_header_hash  # noqa: E402
+from clarification_engine import apply_answer, escalate_semantic_error, refresh_gaps  # noqa: E402
+from draft_ir import ClarificationSession, HeaderLock, make_header_hash, session_from_dict  # noqa: E402
 from env_resolver import EnvResolver  # noqa: E402
 from error_triage import triage_diagnostics  # noqa: E402
 from gap_detector import can_synthesize, detect_gaps  # noqa: E402
@@ -200,6 +200,55 @@ class TestPhase2BenchmarksAndEngine(unittest.TestCase):
         )
         self.assertTrue(ver.success)
         self.assertEqual(session.state, "HEADER_VERIFIED")
+
+    def test_header_change_request_requires_explicit_replacement_header(self) -> None:
+        draft = parse_human_proof_offline("For all n : ℕ, n = n.", session_id="sess_header_error")
+        session = ClarificationSession(session_id="sess_header_error", draft_ir=draft)
+        synthesize_skeleton(session)
+        gap = escalate_semantic_error(
+            session,
+            "Lean rejected the generated theorem header.",
+            target_ref=draft.theorems[0].id,
+            category="header_change_request",
+        )
+
+        self.assertFalse(gap.allow_free_text)
+        with self.assertRaisesRegex(ValueError, "replace_header"):
+            apply_answer(session, gap.id, "Please fix the syntax")
+        self.assertEqual(gap.status, "open")
+
+        with self.assertRaisesRegex(ValueError, "Edit the proposed header"):
+            apply_answer(
+                session,
+                gap.id,
+                {
+                    "kind": "replace_header",
+                    "header_code": session.header_locks[draft.theorems[0].id].header_code,
+                },
+            )
+
+        with self.assertRaisesRegex(ValueError, "without a proof body"):
+            apply_answer(
+                session,
+                gap.id,
+                {"kind": "replace_header", "header_code": "theorem approved_header : True := by rfl"},
+            )
+        self.assertNotIn(draft.theorems[0].id, session.header_overrides)
+
+        replacement = "theorem approved_header (n : Nat) : n = n"
+        apply_answer(
+            session,
+            gap.id,
+            {"kind": "replace_header", "header_code": replacement},
+        )
+        restored = session_from_dict(session.to_dict())
+        self.assertEqual(restored.header_overrides[draft.theorems[0].id], replacement)
+
+        code, _, locks = synthesize_skeleton(restored)
+        self.assertIn(replacement + " := by", code)
+        self.assertEqual(locks[draft.theorems[0].id].name, "approved_header")
+        self.assertEqual(locks[draft.theorems[0].id].binders[0]["name"], "n")
+        self.assertEqual(locks[draft.theorems[0].id].conclusion, "n = n")
 
     def test_resolved_gap_is_not_reasked_after_reparsing_source(self) -> None:
         source = "For all a, b : ℝ, a / b * b = a."

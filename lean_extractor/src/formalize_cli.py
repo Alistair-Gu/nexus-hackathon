@@ -80,18 +80,35 @@ def _run_clarification_loop(
         blocking = session.blocking_open_gaps()
         if not blocking:
             return True
+        header_gaps = [gap for gap in blocking if gap.category == "header_change_request"]
+        if header_gaps and (
+            answers is None
+            or any(
+                gap.id not in answers
+                or not isinstance(answers[gap.id], dict)
+                or answers[gap.id].get("kind") != "replace_header"
+                for gap in header_gaps
+            )
+        ):
+            return False
 
         progressed = False
         for gap in blocking:
             if answers is not None and gap.id in answers:
                 ans = answers.pop(gap.id)
-                apply_answer(
-                    session,
-                    gap.id,
-                    ans,
-                    env_resolver=env_resolver,
-                    include_body_gaps=include_body_gaps,
-                )
+                try:
+                    apply_answer(
+                        session,
+                        gap.id,
+                        ans,
+                        env_resolver=env_resolver,
+                        include_body_gaps=include_body_gaps,
+                    )
+                except ValueError as exc:
+                    if gap.category != "header_change_request":
+                        raise
+                    print(f"Invalid replacement header: {exc}", file=sys.stderr)
+                    return False
                 progressed = True
                 break
 
@@ -207,6 +224,19 @@ def main() -> int:
 
     if not cleared:
         open_gaps = session.blocking_open_gaps()
+        if any(gap.category == "header_change_request" for gap in open_gaps):
+            session.save(sess_file)
+            print(
+                "[HEADER_REPAIR_REQUIRED] Provide an explicit replacement header in "
+                "--answers JSON, or revise the original statement and start a new session."
+            )
+            for gap in open_gaps:
+                if gap.category == "header_change_request":
+                    print(format_gap_prompt(gap))
+                    lock = session.header_locks.get(gap.target_ref)
+                    if lock:
+                        print(f"Proposed header draft: {lock.header_code}")
+            return 1
         print(f"[AWAITING_CLARIFICATION] Session `{session.session_id}` paused with {len(open_gaps)} open gap(s):")
         for g in open_gaps:
             print(format_gap_prompt(g))
@@ -240,9 +270,15 @@ def main() -> int:
                     session,
                     f"Skeleton header failed Lean verification:\n{err_msgs}",
                     target_ref=session.draft_ir.theorems[0].id if session.draft_ir.theorems else "draft_thm_1",
+                    category="header_change_request",
                 )
                 session.save(sess_file)
                 print(f"[HEADER_FAILED] Errors during Lean verification:\n{err_msgs}")
+                failed_thm_id = session.draft_ir.theorems[0].id if session.draft_ir.theorems else ""
+                lock = session.header_locks.get(failed_thm_id)
+                if lock:
+                    print(f"Proposed header draft: {lock.header_code}")
+                print("Revise the draft above and resume with an explicit replacement header in --answers JSON.")
                 print(f"Session saved to: {sess_file}")
                 return 1
         else:

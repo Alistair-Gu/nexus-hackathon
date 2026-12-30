@@ -19,7 +19,7 @@ if str(SRC) not in sys.path:
 
 from server import AppContext, create_server  # noqa: E402
 from env_resolver import EnvResolver  # noqa: E402
-from lean_runner import VerificationResult  # noqa: E402
+from lean_runner import LeanDiagnostic, VerificationResult  # noqa: E402
 from style_memory import default_profile, load_profile, suggest_style_updates  # noqa: E402
 from sync_diff import diff_lean_blocks, split_lean_theorems  # noqa: E402
 from sync_engine import (  # noqa: E402
@@ -57,6 +57,28 @@ class AcceptingLeanBackend:
             success=True,
             has_errors=False,
             has_sorry="sorry" in code,
+            backend_name="test",
+        )
+
+
+class RejectingHeaderLeanBackend:
+    def __init__(self) -> None:
+        self.verified_code: list[str] = []
+
+    def verify_code(self, code: str, **kwargs: object) -> VerificationResult:
+        self.verified_code.append(code)
+        if "theorem approved_header" in code:
+            return VerificationResult(
+                success=True,
+                has_errors=False,
+                has_sorry="sorry" in code,
+                backend_name="test",
+            )
+        return VerificationResult(
+            success=False,
+            has_errors=True,
+            has_sorry=False,
+            diagnostics=[LeanDiagnostic("error", 1, 12, "unexpected token")],
             backend_name="test",
         )
 
@@ -323,6 +345,124 @@ class TestPhase4HttpServer(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 ctx.env_resolver.close()
+
+    def test_header_verification_error_is_actionable_and_not_answerable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = RejectingHeaderLeanBackend()
+            ctx = AppContext(
+                out_root=Path(tmp) / "out",
+                style_path=Path(tmp) / "out" / "style" / "profile.json",
+                default_llm_backend="none",
+                lean_backend=backend,
+            )
+            srv = create_server("127.0.0.1", 0, ctx)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                status, failed = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {"statement": "For all n : ℕ, n = n.", "backend": "none"},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(failed["status"], "needs_clarification")
+                self.assertIn("theorem", failed["lean_source"])
+                self.assertEqual(failed["validation"]["diagnostics"][0]["message"], "unexpected token")
+                header_gap = next(gap for gap in failed["gaps"] if gap["category"] == "header_change_request")
+
+                status, retry = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {
+                        "session_id": failed["session_id"],
+                        "clarifications": {header_gap["id"]: "Please fix the header"},
+                    },
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("replace_header", retry["error"])
+                self.assertEqual(len(backend.verified_code), 1)
+
+                replacement = "theorem approved_header (n : Nat) : n = n"
+                status, unchanged = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {
+                        "session_id": failed["session_id"],
+                        "clarifications": {
+                            header_gap["id"]: {
+                                "kind": "replace_header",
+                                "header_code": header_gap["proposed_header"],
+                            }
+                        },
+                    },
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("Edit the proposed header", unchanged["error"])
+                self.assertEqual(len(backend.verified_code), 1)
+
+                status, accepted = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize",
+                    {
+                        "session_id": failed["session_id"],
+                        "clarifications": {
+                            header_gap["id"]: {
+                                "kind": "replace_header",
+                                "header_code": replacement,
+                            }
+                        },
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(accepted["status"], "verified")
+                self.assertIn(replacement, accepted["lean_source"])
+                self.assertEqual(len(backend.verified_code), 2)
+
+                status, staged = self._req(
+                    base,
+                    "POST",
+                    "/api/formalize/start",
+                    {"text": "For all n : ℕ, n = n.", "backend": "none"},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(staged["state"], "AWAITING_USER_CLARIFICATION")
+                staged_gap = next(
+                    gap for gap in staged["gaps"]
+                    if gap["category"] == "header_change_request"
+                )
+                self.assertFalse(staged_gap["allow_free_text"])
+
+                status, staged_retry = self._req(
+                    base,
+                    "POST",
+                    f"/api/formalize/{staged['session_id']}/answer",
+                    {
+                        "answers": {
+                            staged_gap["id"]: {
+                                "kind": "replace_header",
+                                "header_code": replacement,
+                            }
+                        }
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(staged_retry["state"], "HEADER_VERIFIED")
+                self.assertEqual(
+                    staged_retry["header_locks"]["draft_thm_1"]["header_code"],
+                    replacement,
+                )
+                self.assertEqual(len(backend.verified_code), 4)
+            finally:
+                srv.shutdown()
+                t.join(timeout=2)
+                srv.server_close()
+                if ctx.env_resolver:
+                    ctx.env_resolver.close()
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from clarification_engine import apply_answer, refresh_gaps  # noqa: E402
+from clarification_engine import apply_answer, escalate_semantic_error, refresh_gaps  # noqa: E402
 from draft_ir import ClarificationSession, utc_now_iso  # noqa: E402
 from env_resolver import EnvResolver  # noqa: E402
 from human_parser import parse_human_proof  # noqa: E402
@@ -47,6 +47,26 @@ from sync_engine import (  # noqa: E402
     roundtrip_check,
 )
 from sync_ir import SyncWorkspace  # noqa: E402
+
+
+def _verify_skeleton_header(session: ClarificationSession, backend: LeanBackend) -> None:
+    result = verify_skeleton(session, backend=backend)
+    if result.success:
+        return
+    diagnostics = "\n".join(
+        diagnostic.message
+        for diagnostic in result.diagnostics
+        if diagnostic.severity == "error"
+    )
+    if not diagnostics:
+        diagnostics = "Lean could not verify the generated theorem header."
+    theorem_id = session.draft_ir.theorems[0].id if session.draft_ir.theorems else "draft_thm_1"
+    escalate_semantic_error(
+        session,
+        f"Skeleton header failed Lean verification:\n{diagnostics}",
+        target_ref=theorem_id,
+        category="header_change_request",
+    )
 
 
 class AppContext:
@@ -314,6 +334,12 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             "category": gap.category,
                             "question": gap.question,
                             "trigger_text": gap.trigger_text,
+                            "proposed_header": (
+                                session.header_locks[gap.target_ref].header_code
+                                if gap.category == "header_change_request"
+                                and gap.target_ref in session.header_locks
+                                else ""
+                            ),
                             "choices": [
                                 {"value": option.id, "label": option.label, "description": option.patch}
                                 for option in gap.options
@@ -324,8 +350,26 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if open_gaps:
                         status = "needs_clarification"
                         verified = False
-                        lean_source = ""
-                        validation = {"passed": False, "diagnostics": []}
+                        header_repair_required = any(
+                            gap.category == "header_change_request"
+                            for gap in open_gaps
+                        )
+                        lean_source = session.proof_code if header_repair_required else ""
+                        last_verification = session.last_verification or {}
+                        validation = {
+                            "passed": False,
+                            "diagnostics": (
+                                last_verification.get("diagnostics", [])
+                                if header_repair_required
+                                else []
+                            ),
+                            "message": (
+                                "Review the replacement header carefully; it will be re-verified "
+                                "before proof synthesis."
+                                if header_repair_required
+                                else ""
+                            ),
+                        }
                     else:
                         verified = bool(outcome and outcome.get("completed"))
                         status = "verified" if verified else "validation_failed"
@@ -371,7 +415,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if not session.blocking_open_gaps() and not body.get("skip_synthesize"):
                         synthesize_skeleton(session)
                         if not body.get("skip_verify"):
-                            verify_skeleton(session, backend=ctx.lean_backend)
+                            _verify_skeleton_header(session, ctx.lean_backend)
                         else:
                             session.state = "HEADER_VERIFIED"
                     session.save(ctx.session_file(sid))
@@ -393,7 +437,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if not session.blocking_open_gaps():
                         synthesize_skeleton(session)
                         if not body.get("skip_verify"):
-                            verify_skeleton(session, backend=ctx.lean_backend)
+                            _verify_skeleton_header(session, ctx.lean_backend)
                         else:
                             session.state = "HEADER_VERIFIED"
                     session.save(sfile)

@@ -73,7 +73,9 @@ flowchart TD
     L --> I
     J -->|No| M[Build and verify locked theorem header]
     M --> N{Header verified?}
-    N -->|No| O[Show diagnostics]
+    N -->|No| O[Show diagnostics and editable replacement header]
+    O -->|Approve edited header| M
+    O -->|Revise original statement| H
     N -->|Yes| P[Show Lean skeleton]
     P --> Q{Generate full proof?}
     Q -->|No| Z

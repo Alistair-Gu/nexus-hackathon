@@ -1053,6 +1053,8 @@ theorem double_zero (n : Nat) :
     const copyButton = $("#copyGeneratedLeanButton");
     const useButton = $("#useGeneratedLeanButton");
     const footerStatus = $("#formalizationFooterStatus");
+    const previousOutput = output.textContent;
+    let submittedHeaderProposal = null;
     output.textContent = "";
     copyButton.disabled = true;
     useButton.disabled = true;
@@ -1070,6 +1072,9 @@ theorem double_zero (n : Nat) :
       setStatus("Clarification data is invalid. Please try again.", "warning-label");
       return;
     }
+    submittedHeaderProposal = Object.entries(clarifications).find(
+      ([, answer]) => answer && typeof answer === "object" && answer.kind === "replace_header"
+    ) || null;
 
     if (!text) {
       humanInput.focus();
@@ -1089,16 +1094,24 @@ theorem double_zero (n : Nat) :
       const gaps = Array.isArray(result.gaps) ? result.gaps : [];
       const assumptions = Array.isArray(result.assumptions) ? result.assumptions : [];
       if (result.status === "needs_clarification") {
+        output.textContent = result.lean_source || "";
+        copyButton.disabled = !result.lean_source;
         status.className = "formalization-status warning-label";
         status.replaceChildren();
         const introduction = document.createElement("div");
-        introduction.textContent = "The statement needs clarification before Lean can be generated.";
+        const hasHeaderError = gaps.some(
+          (gap) => typeof gap === "object" && gap?.category === "header_change_request"
+        );
+        introduction.textContent = hasHeaderError
+          ? "Lean could not verify the generated theorem header. The header is locked for this session and was not changed."
+          : "The statement needs clarification before Lean can be generated.";
         status.appendChild(introduction);
         const clarificationList = document.createElement("div");
         clarificationList.className = "clarification-list";
         gaps.forEach((gap, index) => {
           const question = typeof gap === "string" ? gap : gap.question || "Please clarify this detail.";
           const category = typeof gap === "object" && gap ? gap.category || "Clarification" : "Clarification";
+          const isHeaderChange = category === "header_change_request";
           const key = typeof gap === "object" && gap ? gap.id || `${category}_${index + 1}` : `clarification_${index + 1}`;
           const card = document.createElement("div");
           card.className = "gap-card";
@@ -1113,35 +1126,86 @@ theorem double_zero (n : Nat) :
           prompt.textContent = question;
           card.appendChild(prompt);
 
-          const choices = typeof gap === "object" && gap && Array.isArray(gap.choices) ? gap.choices : [];
-          let answer;
-          if (choices.length) {
-            answer = document.createElement("select");
-            answer.className = "custom-answer";
-            const placeholder = document.createElement("option");
-            placeholder.value = "";
-            placeholder.textContent = "Choose an answer";
-            answer.appendChild(placeholder);
-            choices.forEach((choice) => {
-              const option = document.createElement("option");
-              option.value = typeof choice === "string" ? choice : choice.value || choice.label || "";
-              option.textContent = typeof choice === "string" ? choice : choice.label || choice.value || "";
-              answer.appendChild(option);
+          if (isHeaderChange) {
+            const diagnostics = result.validation?.diagnostics || [];
+            if (diagnostics.length) {
+              const diagnosticList = document.createElement("pre");
+              diagnosticList.textContent = diagnostics.map((diagnostic) =>
+                `• ${diagnostic.line ? `${diagnostic.line}:${diagnostic.col || 0} ` : ""}${diagnostic.message || "Lean validation failed."}`
+              ).join("\n");
+              card.appendChild(diagnosticList);
+            }
+            const suggestion = document.createElement("div");
+            suggestion.textContent = "The draft below is the generated header, not an automatic correction. Edit it to address the diagnostic. Applying it explicitly replaces the locked header, and Lean will verify it again before proof synthesis.";
+            card.appendChild(suggestion);
+            const headerInput = document.createElement("textarea");
+            headerInput.className = "custom-answer";
+            headerInput.value = typeof gap === "object" && gap ? gap.proposed_header || "" : "";
+            headerInput.rows = 3;
+            headerInput.setAttribute("aria-label", "Proposed replacement Lean header");
+            headerInput.spellcheck = false;
+            card.appendChild(headerInput);
+            const applyHeaderButton = document.createElement("button");
+            applyHeaderButton.type = "button";
+            applyHeaderButton.className = "secondary-button answer-gaps-button";
+            applyHeaderButton.textContent = "Verify and use replacement header";
+            applyHeaderButton.addEventListener("click", () => {
+              const headerCode = headerInput.value.trim();
+              if (!headerCode) {
+                showToast("Enter a replacement theorem header first.");
+                return;
+              }
+              const originalHeader = typeof gap === "object" && gap ? gap.proposed_header || "" : "";
+              if (headerCode.replace(/\s+/g, " ") === originalHeader.replace(/\s+/g, " ")) {
+                showToast("Edit the proposed header before applying it as a replacement.");
+                return;
+              }
+              formalizeHumanStatement({
+                [key]: { kind: "replace_header", header_code: headerCode }
+              });
             });
+            card.appendChild(applyHeaderButton);
+            const editStatementButton = document.createElement("button");
+            editStatementButton.type = "button";
+            editStatementButton.className = "secondary-button answer-gaps-button";
+            editStatementButton.textContent = "Revise original statement instead";
+            editStatementButton.addEventListener("click", () => {
+              formalizeSessionId = null;
+              humanInput.focus();
+              humanInput.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
+            card.appendChild(editStatementButton);
           } else {
-            answer = document.createElement("textarea");
-            answer.className = "custom-answer";
-            answer.placeholder = "Enter a clarification";
-          }
-          answer.dataset.gapKey = key;
-          answer.setAttribute("aria-label", question);
-          card.appendChild(answer);
-          if (
-            typeof gap === "object" &&
-            gap &&
-            ["ambiguous_definition", "multiple_mathlib_matches", "unjustified_step"].includes(category)
-          ) {
-            addLemmaSuggestions(gap, answer, card, text);
+            const choices = typeof gap === "object" && gap && Array.isArray(gap.choices) ? gap.choices : [];
+            let answer;
+            if (choices.length) {
+              answer = document.createElement("select");
+              answer.className = "custom-answer";
+              const placeholder = document.createElement("option");
+              placeholder.value = "";
+              placeholder.textContent = "Choose an answer";
+              answer.appendChild(placeholder);
+              choices.forEach((choice) => {
+                const option = document.createElement("option");
+                option.value = typeof choice === "string" ? choice : choice.value || choice.label || "";
+                option.textContent = typeof choice === "string" ? choice : choice.label || choice.value || "";
+                answer.appendChild(option);
+              });
+            } else {
+              answer = document.createElement("textarea");
+              answer.className = "custom-answer";
+              answer.placeholder = "Enter a clarification";
+            }
+            answer.dataset.gapKey = key;
+            answer.setAttribute("aria-label", question);
+            card.appendChild(answer);
+            if (
+              typeof gap === "object" &&
+              gap &&
+              ["ambiguous_definition", "multiple_mathlib_matches", "unjustified_step"].includes(category)
+            ) {
+              addLemmaSuggestions(gap, answer, card, text);
+            }
           }
           clarificationList.appendChild(card);
         });
@@ -1152,7 +1216,10 @@ theorem double_zero (n : Nat) :
           clarificationList.appendChild(notice);
         });
         status.appendChild(clarificationList);
-        if (gaps.length) {
+        const answerableGapCount = gaps.filter(
+          (gap) => !(typeof gap === "object" && gap?.category === "header_change_request")
+        ).length;
+        if (answerableGapCount) {
           const submitClarifications = document.createElement("button");
           submitClarifications.type = "button";
           submitClarifications.className = "secondary-button answer-gaps-button";
@@ -1172,7 +1239,7 @@ theorem double_zero (n : Nat) :
             formalizeHumanStatement(answers);
           });
           status.appendChild(submitClarifications);
-        } else {
+        } else if (!hasHeaderError) {
           const nextStep = document.createElement("div");
           nextStep.textContent = "Assumptions must be stated in the theorem before continuing.";
           status.appendChild(nextStep);
@@ -1203,6 +1270,28 @@ theorem double_zero (n : Nat) :
       setStatus(message, "warning-label");
       footerStatus.textContent = "Proof not yet synthesized";
       showToast(message);
+      if (submittedHeaderProposal) {
+        output.textContent = previousOutput;
+        const [gapId, proposal] = submittedHeaderProposal;
+        const replacementInput = document.createElement("textarea");
+        replacementInput.className = "custom-answer";
+        replacementInput.value = String(proposal.header_code || "");
+        replacementInput.setAttribute("aria-label", "Proposed replacement Lean header");
+        replacementInput.spellcheck = false;
+        const retryHeaderButton = document.createElement("button");
+        retryHeaderButton.type = "button";
+        retryHeaderButton.className = "secondary-button answer-gaps-button";
+        retryHeaderButton.textContent = "Edit and retry replacement header";
+        retryHeaderButton.addEventListener("click", () => {
+          formalizeHumanStatement({
+            [gapId]: {
+              kind: "replace_header",
+              header_code: replacementInput.value
+            }
+          });
+        });
+        status.append(replacementInput, retryHeaderButton);
+      }
     } finally {
       $("#formalizeButton").disabled = false;
     }

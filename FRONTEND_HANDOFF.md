@@ -201,6 +201,7 @@ PARSING
       "sha256": "..."
     }
   },
+  "header_overrides": {},
   "approved_sorry_steps": [],
   "approved_axioms": [],
   "skeleton_path": "output/formalize/sess_20261226_ab12cd.skeleton.lean",
@@ -245,7 +246,7 @@ Display a clear badge/icon for each:
 | `multiple_mathlib_matches` | Multiple Lean declarations matched closely in `env_resolver` | Ranked candidate picker showing signatures |
 | `unjustified_step` | Hand-waved/uncited step or unsolved goal after repair retries | Supply lemma/hint, mark `sorry`, or add `axiom` |
 | `semantic_verification_error` | Lean compiler reported a semantic error (type mismatch, missing instance) | Show diagnostic + free-text edit/answer |
-| `header_change_request` | Repair loop refused to silently alter a locked header or add `sorry`/`axiom` | Prominent warning dialog requiring explicit approval |
+| `header_change_request` | Lean rejected a locked theorem header or the repair loop detected a header-lock violation | Show the Lean diagnostics and an editable draft seeded with the generated header. The user must edit and explicitly approve a replacement; verify it with Lean before synthesizing the proof body. Never accept free-text clarification as a header replacement. |
 
 ### 4.3 `answers.json` Format (Frontend → Backend)
 
@@ -257,6 +258,7 @@ Map `gap_id` → either an option `id` string, free-text string, or structured r
   "gap_2": "add_le",
   "gap_3": { "kind": "allow_sorry", "target_step_id": "draft_thm_1.s1" },
   "gap_4": { "kind": "supply_lemma", "lemma_text": "Nat.add_comm" },
+  "gap_6": { "kind": "replace_header", "header_code": "theorem add_comm (x y : Nat) : x + y = y + x" },
   "gap_5": {
     "kind": "add_axiom",
     "axiom_name": "my_assumed_fact",
@@ -291,6 +293,7 @@ Map `gap_id` → either an option `id` string, free-text string, or structured r
 2. **Always surface `used_fallback === true`:** Show a visible banner explaining that deterministic fallback prose is displayed instead of LLM-smoothed prose.
 3. **Never auto-answer blocking gaps:** Keep the Synthesize / Verify button disabled while `gaps.some(g => g.status === "open" && g.severity === "blocking")`.
 4. **Show locked headers cleanly:** Display `header_locks[thm_id].header_code` so the user can confirm their verified statement never changed during Phase 3 proof repair.
+5. **Require explicit replacement-header approval:** For `header_change_request`, show the generated header as an editable draft. Only use a changed header after the user approves it and Lean verifies the replacement.
 
 ---
 

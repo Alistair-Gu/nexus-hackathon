@@ -237,6 +237,7 @@ class ClarificationSession:
     error_message: str | None = None
     created_at: str = field(default_factory=utc_now_iso)
     updated_at: str = field(default_factory=utc_now_iso)
+    header_overrides: dict[str, str] = field(default_factory=dict)
 
     def blocking_open_gaps(self) -> list[Gap]:
         return [g for g in self.gaps if g.status == "open" and g.severity == "blocking"]
@@ -430,6 +431,10 @@ def session_from_dict(raw: dict[str, Any]) -> ClarificationSession:
         gaps=[gap_from_dict(g) for g in raw.get("gaps", []) if isinstance(g, dict)],
         resolution_history=list(raw.get("resolution_history", [])),
         header_locks=locks,
+        header_overrides={
+            str(k): str(v)
+            for k, v in (raw.get("header_overrides") or {}).items()
+        },
         approved_sorry_steps=[str(x) for x in raw.get("approved_sorry_steps", [])],
         approved_axioms=approved_axioms,
         skeleton_path=raw.get("skeleton_path"),
