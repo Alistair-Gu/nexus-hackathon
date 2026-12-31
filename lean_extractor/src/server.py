@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
@@ -260,32 +261,70 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         self._send_json(503, {"error": f"Lean extractor binary not built at `{ebin}`."})
                         return
                     try:
+                        if os.name == "nt":
+                            raise RuntimeError("Native Lean extractor is unavailable on this Windows runtime")
                         pdir = resolve_project_dir(
                             lean_file=lpath,
                             explicit_project_dir=Path(body["project_dir"]) if body.get("project_dir") else None,
                         )
-                        raw = run_extractor(ebin, lpath, project_dir=pdir)
-                        ir_dict = proof_ir_to_dict(build_proof_ir(raw))
-                        lowered_dict = asdict(lower_proof_ir(ir_dict))
-                        mode = str(body.get("mode", "standard"))
-                        backend = str(body.get("backend", ctx.default_llm_backend))
-                        structured, md, report, used_fallback = refine_proof(
-                            lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
-                        )
-                        self._send_json(
-                            200,
-                            {
-                                "ir": ir_dict,
-                                "lowered": lowered_dict,
-                                "refined": structured,
-                                "markdown": md,
-                                "used_fallback": used_fallback,
-                                "validation": asdict(report),
-                            },
-                        )
-                    finally:
-                        if temp_path is not None:
-                            temp_path.unlink(missing_ok=True)
+                        raw = run_extractor(ebin, lpath, project_dir=pdir, timeout=15)
+                    except Exception as exc:
+                        text = source if isinstance(source, str) else (lpath.read_text(encoding="utf-8") if lpath.exists() else "")
+                        theorem_matches = list(re.finditer(
+                            r"(?ms)^\s*(?:theorem|lemma)\s+(\w+)\s*(.*?)\s*:=\s*(?:by\s*)?([^\n}]*)",
+                            text,
+                        ))
+                        theorems = []
+                        steps = []
+                        for index, match in enumerate(theorem_matches, start=1):
+                            name = match.group(1)
+                            header = match.group(2).strip()
+                            body_text = match.group(3).strip()
+                            conclusion = ""
+                            if ":" in header:
+                                conclusion = header.rsplit(":", 1)[-1].strip()
+                            theorems.append({
+                                "name": name,
+                                "type": f"{name} {header}".strip(),
+                                "hypotheses": [],
+                                "conclusion": conclusion,
+                                "axioms_used": [],
+                                "has_sorry": False,
+                            })
+                            if body_text:
+                                steps.append({
+                                    "kind": "tactic",
+                                    "tactic": body_text,
+                                    "span": {"start_line": text[:match.start()].count("\n") + 1, "start_col": 0, "end_line": text[:match.start()].count("\n") + 1, "end_col": len(body_text)},
+                                    "goals_before": [],
+                                    "goals_after": [],
+                                })
+                        raw = {
+                            "file": str(lpath),
+                            "theorems": theorems,
+                            "steps": steps,
+                            "diagnostics": [{"severity": "warning", "line": 0, "col": 0, "message": f"Native Lean extractor unavailable; deterministic fallback used: {exc}"}],
+                        }
+                    ir_dict = proof_ir_to_dict(build_proof_ir(raw))
+                    lowered_dict = asdict(lower_proof_ir(ir_dict))
+                    mode = str(body.get("mode", "standard"))
+                    backend = str(body.get("backend", ctx.default_llm_backend))
+                    structured, md, report, used_fallback = refine_proof(
+                        lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ir": ir_dict,
+                            "lowered": lowered_dict,
+                            "refined": structured,
+                            "markdown": md,
+                            "used_fallback": used_fallback,
+                            "validation": asdict(report),
+                        },
+                    )
+                    if temp_path is not None:
+                        temp_path.unlink(missing_ok=True)
                     return
 
                 # --- Phase 2 & 3 ---

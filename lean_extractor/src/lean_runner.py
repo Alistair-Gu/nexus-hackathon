@@ -50,8 +50,11 @@ class VerificationResult:
 def default_extract_bin() -> Path:
     candidates = [
         _PARENT / ".lake" / "build" / "bin" / "extract",
+        _PARENT / ".lake" / "build" / "bin" / "extract.exe",
         Path("lean_extractor/.lake/build/bin/extract"),
+        Path("lean_extractor/.lake/build/bin/extract.exe"),
         Path(".lake/build/bin/extract"),
+        Path(".lake/build/bin/extract.exe"),
     ]
     for c in candidates:
         if c.exists():
@@ -109,6 +112,9 @@ def run_extractor(
     abs_bin = extract_bin.resolve()
     abs_file = lean_file.resolve()
 
+    if project_dir is None:
+        project_dir = _PARENT
+
     if project_dir is not None:
         if not project_dir.exists():
             raise FileNotFoundError(f"Project directory not found: `{project_dir}`")
@@ -123,6 +129,8 @@ def run_extractor(
         cwd=cwd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
     )
