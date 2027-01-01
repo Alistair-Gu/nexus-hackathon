@@ -840,7 +840,12 @@ theorem double_zero (n : Nat) :
         method: "POST",
         body: { source, mode: requestedMode }
       });
-      if (!result.refined?.theorems?.length) throw new Error("The extractor returned no theorem proof blocks.");
+      if (!result.refined?.theorems?.length) {
+        const diagnostic = result.ir?.diagnostics?.find((item) => item.severity === "error");
+        throw new Error(
+          diagnostic?.message || "The extractor returned no theorem proof blocks."
+        );
+      }
       result.mode = requestedMode;
       renderExtractionResult(result);
       addSessionFromLean(source, result);
