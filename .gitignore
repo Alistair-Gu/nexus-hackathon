@@ -2,3 +2,4 @@ __pycache__/
 *.py[cod]
 .lake/
 .DS_Store
+/output/
