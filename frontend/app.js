@@ -103,6 +103,9 @@
     "Backend request failed.": "后端请求失败。",
     "Backend style profile could not be saved.": "后端风格配置保存失败。",
     "Backend style profile could not be loaded.": "后端风格配置读取失败。",
+    "Cached proof results were omitted to fit browser storage; re-run extraction after reload.": "浏览器存储空间不足，未保存证明结果；重新加载后请再次提取。",
+    "Cached proof results and older sessions were trimmed to fit browser storage.": "浏览器存储空间不足，已精简证明结果和旧会话记录。",
+    "Session history could not be saved because browser storage is full.": "浏览器存储空间已满，无法保存会话记录。",
     "Deterministic fallback": "确定性回退",
     "LLM refinement was rejected; validated fallback prose is shown.": "LLM 润色未通过校验，当前显示经验证的确定性回退文本。",
     "Validated fallback ready": "已准备好经验证的回退文本",
@@ -629,8 +632,42 @@ theorem double_zero (n : Nat) :
     }
   }
 
+  function isStorageQuotaError(error) {
+    return error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
+  }
+
   function saveSessions() {
-    localStorage.setItem("proofflow_sessions", JSON.stringify(sessions.slice(0, 8)));
+    const recentSessions = sessions.slice(0, 8);
+    try {
+      localStorage.setItem("proofflow_sessions", JSON.stringify(recentSessions));
+      return;
+    } catch (error) {
+      if (!isStorageQuotaError(error)) throw error;
+    }
+
+    const currentSession = recentSessions.find((session) => session.current);
+    const compactSessions = [currentSession, ...recentSessions.filter((session) => session !== currentSession)]
+      .filter(Boolean)
+      .slice(0, 8)
+      .map((session) => {
+        const persisted = { ...session };
+        delete persisted.result;
+        return persisted;
+      });
+
+    for (let count = compactSessions.length; count >= 0; count -= 1) {
+      try {
+        localStorage.setItem("proofflow_sessions", JSON.stringify(compactSessions.slice(0, count)));
+        const message = count < compactSessions.length
+          ? "Cached proof results and older sessions were trimmed to fit browser storage."
+          : "Cached proof results were omitted to fit browser storage; re-run extraction after reload.";
+        showToast(translateText(message));
+        return;
+      } catch (error) {
+        if (!isStorageQuotaError(error)) throw error;
+      }
+    }
+    showToast(translateText("Session history could not be saved because browser storage is full."));
   }
 
   function renderSessions() {
