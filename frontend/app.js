@@ -836,9 +836,13 @@ theorem double_zero (n : Nat) :
     $("#diagnosticStatus").className = "";
     $("#translateButton").disabled = true;
     try {
+      const projectDir = $("#leanProjectDir")?.value.trim() || "";
+      const body = projectDir
+        ? { source, mode: requestedMode, project_dir: projectDir }
+        : { source, mode: requestedMode };
       const result = await apiRequest("/api/translate", {
         method: "POST",
-        body: { source, mode: requestedMode }
+        body
       });
       if (!result.refined?.theorems?.length) {
         const diagnostic = result.ir?.diagnostics?.find((item) => item.severity === "error");
@@ -1995,6 +1999,15 @@ theorem double_zero (n : Nat) :
     }
     onLoad(source, file);
     recordOpenedFile(file, source);
+  }
+  const leanProjectDirInput = $("#leanProjectDir");
+  if (leanProjectDirInput) {
+    leanProjectDirInput.value = localStorage.getItem("proofflow_lean_project_dir") || "";
+    leanProjectDirInput.addEventListener("input", () => {
+      const value = leanProjectDirInput.value.trim();
+      if (value) localStorage.setItem("proofflow_lean_project_dir", value);
+      else localStorage.removeItem("proofflow_lean_project_dir");
+    });
   }
   $("#leanFileInput")?.addEventListener("change", (event) => {
     loadUploadedFile(event, [".lean"], (source, file) => {

@@ -22,6 +22,7 @@ from lean_runner import (  # noqa: E402
     detect_lake_root as _detect_lake_root,
     resolve_project_dir,
     run_extractor as _run_extractor,
+    uses_mathlib,
 )
 from lowerer import lower_proof_ir, render_markdown  # noqa: E402
 from refiner import refine_proof  # noqa: E402
@@ -81,11 +82,19 @@ def main() -> int:
 
     # 1. Extract raw InfoTree JSON from Lean 4 (using target project's lake env when present).
     try:
+        source_text = args.lean_file.read_text(encoding="utf-8") if args.lean_file.exists() else None
         project_dir = resolve_project_dir(
             lean_file=args.lean_file,
+            source_text=source_text,
             explicit_project_dir=args.project_dir,
         )
-        raw_extract = _run_extractor(args.extract_bin, args.lean_file, project_dir=project_dir)
+        extract_timeout = 180 if (project_dir is not None or (source_text and uses_mathlib(source_text))) else 120
+        raw_extract = _run_extractor(
+            args.extract_bin,
+            args.lean_file,
+            project_dir=project_dir,
+            timeout=extract_timeout,
+        )
     except (FileNotFoundError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

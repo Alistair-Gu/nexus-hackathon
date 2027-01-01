@@ -21,6 +21,7 @@ from lean_runner import (
     LeanDiagnostic,
     SORRY_MESSAGE_RE,
     VerificationResult,
+    resolve_project_dir,
 )
 
 
@@ -236,6 +237,10 @@ class LeanLspBackend(LeanBackend):
         t0 = time.perf_counter()
         if project_dir is not None and self.project_dir is None:
             self.project_dir = project_dir.resolve()
+        elif self.project_dir is None:
+            auto_dir = resolve_project_dir(source_text=code)
+            if auto_dir is not None:
+                self.project_dir = auto_dir
         try:
             self._start_if_needed()
             uri = self._uri_for_filename(filename)

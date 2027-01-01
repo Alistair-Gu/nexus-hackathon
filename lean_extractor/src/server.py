@@ -27,7 +27,14 @@ from clarification_engine import apply_answer, escalate_semantic_error, refresh_
 from draft_ir import ClarificationSession, utc_now_iso  # noqa: E402
 from env_resolver import EnvResolver  # noqa: E402
 from human_parser import parse_human_proof  # noqa: E402
-from lean_runner import ColdLeanBackend, LeanBackend  # noqa: E402
+from lean_runner import (  # noqa: E402
+    ColdLeanBackend,
+    LeanBackend,
+    annotate_missing_mathlib_diagnostics,
+    detect_mathlib_project_dir,
+    lake_project_has_mathlib,
+    uses_mathlib,
+)
 from refiner import refine_proof  # noqa: E402
 from repair_loop import run_synthesis_and_repair  # noqa: E402
 from skeleton_synthesizer import SynthesisBlockedError, synthesize_skeleton, verify_skeleton  # noqa: E402
@@ -50,8 +57,12 @@ from sync_engine import (  # noqa: E402
 from sync_ir import SyncWorkspace  # noqa: E402
 
 
-def _verify_skeleton_header(session: ClarificationSession, backend: LeanBackend) -> None:
-    result = verify_skeleton(session, backend=backend)
+def _verify_skeleton_header(
+    session: ClarificationSession,
+    backend: LeanBackend,
+    project_dir: Path | None = None,
+) -> None:
+    result = verify_skeleton(session, backend=backend, project_dir=project_dir)
     if result.success:
         return
     diagnostics = "\n".join(
@@ -78,12 +89,18 @@ class AppContext:
         env_index_path: Path | None = None,
         default_llm_backend: str = "auto",
         lean_backend: LeanBackend | None = None,
+        default_project_dir: Path | None = None,
     ) -> None:
         self.out_root = Path(out_root)
         self.style_path = Path(style_path)
         self.env_resolver = EnvResolver(db_path=env_index_path) if env_index_path else None
         self.default_llm_backend = default_llm_backend
         self.lean_backend = lean_backend or ColdLeanBackend()
+        self.default_project_dir = (
+            Path(default_project_dir).expanduser().resolve()
+            if default_project_dir is not None
+            else None
+        )
 
     def session_file(self, session_id: str) -> Path:
         return self.out_root / "sessions" / f"{session_id}.json"
@@ -130,7 +147,20 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             qs = parse_qs(parsed.query)
 
             if path == "/api/health":
-                self._send_json(200, {"status": "ok", "version": "phase4"})
+                mathlib_dir = (
+                    ctx.default_project_dir
+                    if lake_project_has_mathlib(ctx.default_project_dir)
+                    else detect_mathlib_project_dir()
+                )
+                self._send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "version": "phase4",
+                        "mathlib_available": mathlib_dir is not None,
+                        "mathlib_project_dir": str(mathlib_dir) if mathlib_dir is not None else None,
+                    },
+                )
                 return
 
             if path == "/api/style":
@@ -260,51 +290,78 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if not ebin.exists():
                         self._send_json(503, {"error": f"Lean extractor binary not built at `{ebin}`."})
                         return
+                    text = source if isinstance(source, str) else (lpath.read_text(encoding="utf-8") if lpath.exists() else "")
+                    explicit_pdir_raw = body.get("project_dir")
+                    explicit_pdir = (
+                        Path(str(explicit_pdir_raw).strip()).expanduser()
+                        if explicit_pdir_raw and str(explicit_pdir_raw).strip()
+                        else ctx.default_project_dir
+                    )
+                    pdir = resolve_project_dir(
+                        lean_file=lpath,
+                        source_text=text,
+                        explicit_project_dir=explicit_pdir,
+                    )
+                    extract_timeout = 180 if (pdir is not None or uses_mathlib(text)) else 30
                     try:
                         if os.name == "nt":
                             raise RuntimeError("Native Lean extractor is unavailable on this Windows runtime")
-                        pdir = resolve_project_dir(
-                            lean_file=lpath,
-                            explicit_project_dir=Path(body["project_dir"]) if body.get("project_dir") else None,
-                        )
-                        raw = run_extractor(ebin, lpath, project_dir=pdir, timeout=15)
+                        raw = run_extractor(ebin, lpath, project_dir=pdir, timeout=extract_timeout)
                     except Exception as exc:
-                        text = source if isinstance(source, str) else (lpath.read_text(encoding="utf-8") if lpath.exists() else "")
-                        theorem_matches = list(re.finditer(
-                            r"(?ms)^\s*(?:theorem|lemma)\s+(\w+)\s*(.*?)\s*:=\s*(?:by\s*)?([^\n}]*)",
-                            text,
-                        ))
-                        theorems = []
-                        steps = []
-                        for index, match in enumerate(theorem_matches, start=1):
-                            name = match.group(1)
-                            header = match.group(2).strip()
-                            body_text = match.group(3).strip()
-                            conclusion = ""
-                            if ":" in header:
-                                conclusion = header.rsplit(":", 1)[-1].strip()
-                            theorems.append({
-                                "name": name,
-                                "type": f"{name} {header}".strip(),
-                                "hypotheses": [],
-                                "conclusion": conclusion,
-                                "axioms_used": [],
-                                "has_sorry": False,
-                            })
-                            if body_text:
-                                steps.append({
-                                    "kind": "tactic",
-                                    "tactic": body_text,
-                                    "span": {"start_line": text[:match.start()].count("\n") + 1, "start_col": 0, "end_line": text[:match.start()].count("\n") + 1, "end_col": len(body_text)},
-                                    "goals_before": [],
-                                    "goals_after": [],
+                        if uses_mathlib(text):
+                            raw = annotate_missing_mathlib_diagnostics(
+                                {
+                                    "file": str(lpath),
+                                    "theorems": [],
+                                    "steps": [],
+                                    "diagnostics": [
+                                        {
+                                            "severity": "error",
+                                            "line": 1,
+                                            "col": 0,
+                                            "message": f"Failed to elaborate Mathlib file: {exc}",
+                                        }
+                                    ],
+                                },
+                                text,
+                                project_dir=pdir,
+                            )
+                        else:
+                            theorem_matches = list(re.finditer(
+                                r"(?ms)^\s*(?:theorem|lemma)\s+(\w+)\s*(.*?)\s*:=\s*(?:by\s*)?([^\n}]*)",
+                                text,
+                            ))
+                            theorems = []
+                            steps = []
+                            for index, match in enumerate(theorem_matches, start=1):
+                                name = match.group(1)
+                                header = match.group(2).strip()
+                                body_text = match.group(3).strip()
+                                conclusion = ""
+                                if ":" in header:
+                                    conclusion = header.rsplit(":", 1)[-1].strip()
+                                theorems.append({
+                                    "name": name,
+                                    "type": f"{name} {header}".strip(),
+                                    "hypotheses": [],
+                                    "conclusion": conclusion,
+                                    "axioms_used": [],
+                                    "has_sorry": False,
                                 })
-                        raw = {
-                            "file": str(lpath),
-                            "theorems": theorems,
-                            "steps": steps,
-                            "diagnostics": [{"severity": "warning", "line": 0, "col": 0, "message": f"Native Lean extractor unavailable; deterministic fallback used: {exc}"}],
-                        }
+                                if body_text:
+                                    steps.append({
+                                        "kind": "tactic",
+                                        "tactic": body_text,
+                                        "span": {"start_line": text[:match.start()].count("\n") + 1, "start_col": 0, "end_line": text[:match.start()].count("\n") + 1, "end_col": len(body_text)},
+                                        "goals_before": [],
+                                        "goals_after": [],
+                                    })
+                            raw = {
+                                "file": str(lpath),
+                                "theorems": theorems,
+                                "steps": steps,
+                                "diagnostics": [{"severity": "warning", "line": 0, "col": 0, "message": f"Native Lean extractor unavailable; deterministic fallback used: {exc}"}],
+                            }
                     ir_dict = proof_ir_to_dict(build_proof_ir(raw))
                     lowered_dict = asdict(lower_proof_ir(ir_dict))
                     mode = str(body.get("mode", "standard"))
@@ -354,6 +411,11 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     outcome: dict[str, Any] | None = None
                     blocking_gaps = session.blocking_open_gaps()
                     if not blocking_gaps:
+                        req_project_dir = (
+                            Path(str(body["project_dir"]).strip()).expanduser()
+                            if body.get("project_dir") and str(body["project_dir"]).strip()
+                            else ctx.default_project_dir
+                        )
                         synthesize_skeleton(session)
                         proof_path = ctx.out_root / "formalize" / f"{session.session_id}.proof.lean"
                         outcome = run_synthesis_and_repair(
@@ -362,6 +424,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             env_resolver=ctx.env_resolver,
                             llm_backend=str(body.get("backend", ctx.default_llm_backend)),
                             model=body.get("model"),
+                            project_dir=req_project_dir,
                             out_path=proof_path,
                         )
                     open_gaps = [gap for gap in session.gaps if gap.status == "open"]
@@ -452,9 +515,14 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     session = ClarificationSession(session_id=sid, draft_ir=draft)
                     refresh_gaps(session, env_resolver=ctx.env_resolver, include_body_gaps=bool(body.get("full", False)))
                     if not session.blocking_open_gaps() and not body.get("skip_synthesize"):
+                        req_project_dir = (
+                            Path(str(body["project_dir"]).strip()).expanduser()
+                            if body.get("project_dir") and str(body["project_dir"]).strip()
+                            else ctx.default_project_dir
+                        )
                         synthesize_skeleton(session)
                         if not body.get("skip_verify"):
-                            _verify_skeleton_header(session, ctx.lean_backend)
+                            _verify_skeleton_header(session, ctx.lean_backend, project_dir=req_project_dir)
                         else:
                             session.state = "HEADER_VERIFIED"
                     session.save(ctx.session_file(sid))
@@ -474,9 +542,14 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     for gid, ans in answers.items():
                         apply_answer(session, str(gid), ans, env_resolver=ctx.env_resolver, include_body_gaps=include_body)
                     if not session.blocking_open_gaps():
+                        req_project_dir = (
+                            Path(str(body["project_dir"]).strip()).expanduser()
+                            if body.get("project_dir") and str(body["project_dir"]).strip()
+                            else ctx.default_project_dir
+                        )
                         synthesize_skeleton(session)
                         if not body.get("skip_verify"):
-                            _verify_skeleton_header(session, ctx.lean_backend)
+                            _verify_skeleton_header(session, ctx.lean_backend, project_dir=req_project_dir)
                         else:
                             session.state = "HEADER_VERIFIED"
                     session.save(sfile)
@@ -496,12 +569,18 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         return
                     if not session.header_locks:
                         synthesize_skeleton(session)
+                    req_project_dir = (
+                        Path(str(body["project_dir"]).strip()).expanduser()
+                        if body.get("project_dir") and str(body["project_dir"]).strip()
+                        else ctx.default_project_dir
+                    )
                     outcome = run_synthesis_and_repair(
                         session,
                         lean_backend=ctx.lean_backend,
                         env_resolver=ctx.env_resolver,
                         llm_backend=str(body.get("backend", ctx.default_llm_backend)),
                         model=body.get("model"),
+                        project_dir=req_project_dir,
                         skip_verify=bool(body.get("skip_verify", False)),
                     )
                     session.save(sfile)
@@ -510,11 +589,14 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
 
                 # --- Phase 4 Sync ---
                 if path == "/api/sync/init":
+                    raw_pdir = body.get("project_dir") or (
+                        str(ctx.default_project_dir) if ctx.default_project_dir is not None else None
+                    )
                     ws = init_workspace(
                         lean_text=str(body.get("lean_text", "")),
                         human_text=str(body.get("human_text", "")),
                         workspace_id=body.get("workspace_id"),
-                        project_dir=body.get("project_dir"),
+                        project_dir=raw_pdir,
                         llm_backend=str(body.get("backend", ctx.default_llm_backend)),
                         model=body.get("model"),
                         profile=ctx.load_style(),
@@ -665,6 +747,12 @@ def main() -> int:
     parser.add_argument("--out-root", type=Path, default=Path("output"))
     parser.add_argument("--style", type=Path, default=DEFAULT_PROFILE_PATH)
     parser.add_argument("--env-index", type=Path, default=None)
+    parser.add_argument(
+        "--project-dir",
+        type=Path,
+        default=None,
+        help="Default Lake/Mathlib project directory for verifying and extracting imports.",
+    )
     parser.add_argument("--backend", choices=("auto", "gemini", "openai", "none"), default="auto")
     args = parser.parse_args()
 
@@ -673,6 +761,7 @@ def main() -> int:
         style_path=args.style,
         env_index_path=args.env_index,
         default_llm_backend=args.backend,
+        default_project_dir=args.project_dir,
     )
     server = create_server(args.host, args.port, ctx)
     print(f"Listening on http://{args.host}:{args.port} (stdlib ThreadingHTTPServer)")

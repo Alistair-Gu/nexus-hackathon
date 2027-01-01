@@ -118,6 +118,9 @@ body.sidebar-collapsed .sidebar-collapse {
 .sync-display-math{overflow-x:auto;padding:8px 3px;text-align:center}
 .sync-preview-empty{color:#89978e;font-style:italic}
 .sync-math-status{margin:0;padding:7px 14px;border-top:1px solid #f0e8d5;background:#fffaf0;color:#936c37;font-size:10px}
+.project-dir-bar{display:flex;align-items:center;gap:10px;padding:7px 14px;border-top:1px solid #edf1ed;background:#fbfdfb;font-size:11px;color:#66766d}
+.project-dir-bar label{white-space:nowrap;font-weight:600}
+.project-dir-bar input{flex:1;min-width:0;border:1px solid #dce5df;border-radius:5px;padding:4px 8px;background:#fff;color:var(--ink);font:11px/1.4 'DM Mono',monospace;outline-color:#77ad8e}
 .sync-textarea{width:100%;min-height:300px;flex:1;resize:vertical;border:0;padding:15px;outline-color:#77ad8e;background:#fbfdfb;color:#33433a;font:13px/1.7 Georgia,serif}
 .lean-sync-textarea{font:12px/1.7 'DM Mono',monospace;color:#31516a}
 .sync-editor-footer{justify-content:space-between;border-top:1px solid #edf1ed;padding:10px 13px;min-height:48px}

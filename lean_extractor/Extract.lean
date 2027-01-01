@@ -172,8 +172,19 @@ unsafe def main (args : List String) : IO UInt32 := do
   let inputCtx := Parser.mkInputContext input filePath
 
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
-  let (env, messages) ← processHeader header {} messages inputCtx
-  let cmdState := { Command.mkState env messages {} with
+  let (env, headerMessages) ← processHeader header {} messages inputCtx
+  if headerMessages.hasErrors then
+    let diagnostics ← ProofExtractor.extractDiagnostics headerMessages
+    let payload := Json.mkObj [
+      ("file",        filePath),
+      ("theorems",    Json.arr #[]),
+      ("steps",       Json.arr #[]),
+      ("diagnostics", Json.arr diagnostics)
+    ]
+    IO.println payload.compress
+    return 0
+
+  let cmdState := { Command.mkState env headerMessages {} with
     infoState := { enabled := true }
   }
   let s ← IO.processCommands inputCtx parserState cmdState
@@ -182,8 +193,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   for tree in s.commandState.infoState.trees do
     steps ← ProofExtractor.walkTree none tree steps
 
-  let theorems    ← ProofExtractor.extractTheorems s.commandState.env
-  let diagnostics ← ProofExtractor.extractDiagnostics s.commandState.messages
+  let theorems ← ProofExtractor.extractTheorems s.commandState.env
+  -- `IO.processCommands` may discard prior `cmdState.messages`; prepend header messages.
+  let headerDiags ← ProofExtractor.extractDiagnostics headerMessages
+  let cmdDiags    ← ProofExtractor.extractDiagnostics s.commandState.messages
+  let diagnostics := headerDiags ++ cmdDiags
 
   let payload := Json.mkObj [
     ("file",        filePath),

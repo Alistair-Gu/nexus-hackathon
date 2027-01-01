@@ -72,7 +72,7 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
 - **Header-Lock & Fidelity Guardrails:**
   - Phase 1 `validator.py` rejects unknown IR refs, hidden `sorry`/custom axioms, dropped binders, omitted theorems (`missing_theorem`), and hallucinated tactic claims (`hallucinated_tactic`), falling back deterministically to the lowered outline.
   - Phase 3 `repair_loop.py` rejects any edit that mutates locked theorem headers or introduces unapproved `sorry`/`admit`/`axiom`.
-- **Warm Lean 4 LSP & Mathlib Support:** Auto-detects Lake project roots (`lakefile.lean` / `lakefile.toml`) for `lake env`, supports persistent `lake env lean --server` LSP verification (with cold `lake env lean --json` fallback), and indexes declarations into cached SQLite FTS5.
+- **Warm Lean 4 LSP & Mathlib Support:** Auto-detects Lake project roots (`lakefile.lean` / `lakefile.toml`) and Lean 4 `module` imports (`import`, `public import`, `meta import`, `import all`) for `lake env`, supports `MATHLIB_PROJECT_DIR` or an opt-in `lean_extractor/mathlib_project/`, supports persistent `lake env lean --server` LSP verification (with cold `lake env lean --json` fallback), and indexes declarations into cached SQLite FTS5.
 - **Code Synthesizer:** Turns a clarified human proof into a complete Lean 4 proof file. It synthesizes tactic bodies under locked theorem headers, verifies them with Lean, and retries mechanical errors while preserving the no-unapproved-`sorry`/axiom rules. The Phase 3 output is written to `output/formalize/<session_id>.proof.lean`.
 - **User Proof-Style Memory:** Editable JSON profile (`output/style/profile.json`) controlling layout, exposition order, signposting, base-case handling, and phrasing.
 - **Zero Third-Party Python Dependencies:** Uses Python standard library only (`urllib.request`, `sqlite3` FTS5, `json`, `unittest`).
@@ -129,7 +129,19 @@ python3 lean_extractor/src/cli.py lean_extractor/examples/01_logic.lean \
 ```
 
 **Supported modes:** `concise`, `standard`, `annotated`.  
-For Mathlib / multi-file Lake projects, `cli.py` auto-detects imports and runs inside the project root via `lake env` (or pass `--project-dir /path/to/project`).
+For Mathlib / multi-file Lake projects, `cli.py` auto-detects imports (including `module` files using `public import`, `meta import`, and `import all`) and runs inside the project root via `lake env`.
+
+**Mathlib modules (choose either option):**
+
+1. **Use an existing Mathlib Lake project** (matching `leanprover/lean4:v4.37.1`):
+   - Pass `--project-dir /path/to/your/mathlib_project` to `cli.py`, `formalize_cli.py`, or `server.py`.
+   - Or set `export MATHLIB_PROJECT_DIR=/path/to/your/mathlib_project` before running the CLI or server.
+   - Or enter the path in the workbench's optional **Lake / Mathlib project** field (saved in `localStorage`).
+2. **Initialize the opt-in Mathlib project inside this repo** (downloads Mathlib and its prebuilt `.olean` cache without slowing down default `lean_extractor/` builds):
+   ```bash
+   bash lean_extractor/mathlib_project/setup.sh
+   ```
+   Once `.lake/packages/mathlib` exists there, `cli.py`, `server.py`, and `ColdLeanBackend` detect it automatically. See [lean_extractor/mathlib_project/README.md](lean_extractor/mathlib_project/README.md) for details.
 
 ### 3. Phase 2 & 3 — Human Proof / LaTeX → Lean 4
 
@@ -193,7 +205,7 @@ python3 lean_extractor/src/sync_cli.py rollback ws_demo 1
 python3 lean_extractor/src/server.py --host 127.0.0.1 --port 8765 --backend none
 ```
 
-Use `--backend none` for offline deterministic output. Use `--backend openai` or `--backend gemini` only after configuring the matching provider credentials below.
+Use `--backend none` for offline deterministic output. Use `--backend openai` or `--backend gemini` only after configuring the matching provider credentials below. Pass `--project-dir /path/to/your/mathlib_project` (or set `MATHLIB_PROJECT_DIR`) to configure a default Lake/Mathlib project for `/api/translate`, `/api/formalize*`, and `/api/sync/init`.
 
 ### 5. Web Frontend
 
@@ -266,6 +278,10 @@ The frontend is being served by Python’s static server, which cannot handle AP
 **Frontend page returns `404 File not found`**
 
 The `frontend` directory argument is relative to the terminal’s current directory. Start the static server from the repository root (the directory containing this `README.md`), or change to that directory first. If you started it from `lean_extractor/`, Python will look for a nonexistent `lean_extractor/frontend/` directory.
+
+**Translation fails with `unknown module prefix 'Mathlib'`**
+
+The file imports `Mathlib.*` modules, but no Mathlib Lake project matching `leanprover/lean4:v4.37.1` was found. Either pass `--project-dir` / set `MATHLIB_PROJECT_DIR` / fill in the workbench's optional **Lake / Mathlib project** field to point at an existing Mathlib project, or run `bash lean_extractor/mathlib_project/setup.sh` to initialize the opt-in project.
 
 **Translation returns `503`**
 

@@ -90,16 +90,24 @@ unsafe def main (args : List String) : IO UInt32 := do
       let input ← IO.FS.readFile filePath
       let inputCtx := Parser.mkInputContext input filePath
       let (header, parserState, messages) ← Parser.parseHeader inputCtx
-      let (env, messages) ← processHeader header {} messages inputCtx
-      let cmdState := Command.mkState env messages {}
+      let (env, headerMessages) ← processHeader header {} messages inputCtx
+      if headerMessages.hasErrors then
+        for msg in headerMessages.toList do
+          IO.eprintln (← msg.toString).trimAscii.toString
+        return 1
+      let cmdState := Command.mkState env headerMessages {}
       let s ← IO.processCommands inputCtx parserState cmdState
       EnvIndexer.dumpConstants s.commandState.env false
   | ["--local", filePath] =>
       let input ← IO.FS.readFile filePath
       let inputCtx := Parser.mkInputContext input filePath
       let (header, parserState, messages) ← Parser.parseHeader inputCtx
-      let (env, messages) ← processHeader header {} messages inputCtx
-      let cmdState := Command.mkState env messages {}
+      let (env, headerMessages) ← processHeader header {} messages inputCtx
+      if headerMessages.hasErrors then
+        for msg in headerMessages.toList do
+          IO.eprintln (← msg.toString).trimAscii.toString
+        return 1
+      let cmdState := Command.mkState env headerMessages {}
       let s ← IO.processCommands inputCtx parserState cmdState
       EnvIndexer.dumpConstants s.commandState.env true
   | modNames =>
