@@ -53,44 +53,49 @@ Lean build products (`lean_extractor/.lake/`) and Python bytecode caches are gen
 
 The workbench supports two translation directions and a separate linked-sync workflow:
 
+Unless noted otherwise, Python files below are in `lean_extractor/src/`.
+`server.py` routes and orchestrates API requests; `frontend/app.js` handles browser UI actions.
+The Human → Lean branch shows the staged API flow; the browser currently uses the
+compatibility `POST /api/formalize` route described below.
+
 ```mermaid
 flowchart TD
     A([Open workbench]) --> B{Choose workflow}
 
-    B -->|Lean to Human| C[Submit Lean source]
-    C --> D[POST /api/translate<br/>Extract IR and render proof]
-    D --> E[Show human proof and linked Lean source]
+    B -->|Lean to Human| C["Submit Lean source<br/>UI: frontend/app.js"]
+    C --> D["POST /api/translate<br/>server.py → lean_runner.py → ir_builder.py<br/>→ lowerer.py → refiner.py"]
+    D --> E["Show human proof and linked Lean source<br/>UI: frontend/app.js"]
     E --> F{Change mode or style?}
-    F -->|Yes| G[POST /api/refine<br/>Reuse cached lowered proof]
+    F -->|Yes| G["POST /api/refine<br/>server.py → refiner.py"]
     G --> E
     F -->|No| Z([Done])
 
-    B -->|Human to Lean| H[Submit human proof or LaTeX]
-    H --> I[POST /api/formalize/start<br/>Parse and detect gaps]
+    B -->|Human to Lean| H["Submit human proof or LaTeX<br/>UI: frontend/app.js"]
+    H --> I["POST /api/formalize/start<br/>server.py → human_parser.py<br/>→ clarification_engine.py / gap_detector.py"]
     I --> J{Blocking gaps open?}
-    J -->|Yes| K[Show clarification prompts]
-    K --> L[Collect answers<br/>POST formalize answer endpoint]
+    J -->|Yes| K["Show clarification prompts<br/>UI: frontend/app.js"]
+    K --> L["POST /api/formalize/:id/answer<br/>server.py → clarification_engine.py"]
     L --> I
-    J -->|No| M[Build and verify locked theorem header]
+    J -->|No| M["Build and verify locked theorem header<br/>skeleton_synthesizer.py → lean_runner.py"]
     M --> N{Header verified?}
-    N -->|No| O[Show diagnostics and editable replacement header]
+    N -->|No| O["Show diagnostics and editable replacement header<br/>UI: frontend/app.js"]
     O -->|Approve edited header| M
     O -->|Revise original statement| H
-    N -->|Yes| P[Show Lean skeleton]
+    N -->|Yes| P["Show Lean skeleton<br/>UI: frontend/app.js"]
     P --> Q{Generate full proof?}
     Q -->|No| Z
-    Q -->|Yes| R[POST formalize synthesize endpoint<br/>Synthesize proof body]
-    R --> S[Verify proof with Lean]
+    Q -->|Yes| R["POST formalize synthesize endpoint<br/>server.py → repair_loop.py → proof_synthesizer.py"]
+    R --> S["Verify proof with Lean<br/>lean_runner.py via repair_loop.py"]
     S --> T{Proof verified?}
-    T -->|Yes| U[Show complete proof]
+    T -->|Yes| U["Show complete proof<br/>UI: frontend/app.js"]
     U --> Z
-    T -->|Mechanical error| V[Bounded mechanical repair]
+    T -->|Mechanical error| V["Bounded mechanical repair<br/>repair_loop.py / error_triage.py"]
     V --> S
-    T -->|Semantic error| W[Show clarification or diagnostics]
+    T -->|Semantic error| W["Show clarification or diagnostics<br/>clarification_engine.py; UI: frontend/app.js"]
     W --> I
 
-    B -->|Keep both sides in sync| X[Create or reopen sync workspace]
-    X --> Y[Edit, resolve conflicts or gaps,<br/>audit roundtrip, or restore snapshot]
+    B -->|Keep both sides in sync| X["Create or reopen sync workspace<br/>server.py → sync_engine.py / sync_ir.py"]
+    X --> Y["Edit, resolve conflicts or gaps,<br/>audit roundtrip, or restore snapshot<br/>server.py → sync_engine.py / sync_diff.py"]
     Y --> X
 ```
 
@@ -101,29 +106,29 @@ The overview above compresses workspace actions into a loop. This detail shows h
 ```mermaid
 flowchart TD
     A([Open Sync view]) --> B{Saved workspace ID?}
-    B -->|Yes| C[Load workspace from API]
+    B -->|Yes| C["Load workspace from API<br/>server.py → sync_ir.py"]
     B -->|No| D[Enter Lean source and optional explanation]
     C --> E{Workspace found?}
     E -->|No| D
     E -->|Yes| G[Render workspace, version, and alerts]
-    D --> F[POST /api/sync/init]
+    D --> F["POST /api/sync/init<br/>server.py → sync_engine.py"]
     F --> H[Save active workspace ID locally]
     H --> G
 
     G --> I{Choose action}
-    I -->|Edit either side| J[POST edit with expected_sync_version]
+    I -->|Edit either side| J["POST edit<br/>server.py → sync_engine.py / sync_diff.py"]
     J --> K{HTTP 409 version conflict?}
     K -->|Yes| L[Reload latest version<br/>Ask user to reapply edit]
     L --> I
     K -->|No| M[Render returned workspace]
-    I -->|Resolve conflict or gap| N[Submit explicit resolution]
-    I -->|Accept or dismiss style suggestion| O[Submit explicit choice]
+    I -->|Resolve conflict or gap| N["Submit explicit resolution<br/>server.py → sync_engine.py"]
+    I -->|Accept or dismiss style suggestion| O["Submit explicit choice<br/>server.py → style_memory.py"]
     N --> M
     O --> M
-    I -->|Run audit| P[GET roundtrip report]
+    I -->|Run audit| P["GET roundtrip report<br/>server.py → sync_engine.py"]
     P --> Q[Show audit results<br/>Keep workspace open]
     Q --> I
-    I -->|Rollback| R[POST selected snapshot version]
+    I -->|Rollback| R["POST selected snapshot version<br/>server.py → sync_engine.py"]
     R --> M
     M --> I
     I -->|Refresh| C
