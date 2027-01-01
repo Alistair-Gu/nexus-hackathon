@@ -19,9 +19,9 @@ def isInternalDecl (name : Name) : Bool :=
     s.endsWith ".noConfusion" ||
     s.endsWith ".noConfusionType" ||
     s.endsWith ".sizeOf_spec" ||
-    s.containsSubstr "._proof_" ||
-    s.containsSubstr "._match_" ||
-    s.containsSubstr "._eq_"
+    s.contains "._proof_" ||
+    s.contains "._match_" ||
+    s.contains "._eq_"
 
 /-- Map ConstantInfo constructor to a stable kind string. -/
 def constantKind : ConstantInfo → String
@@ -47,7 +47,7 @@ def moduleOf (env : Environment) (name : Name) : String :=
 def dumpConstants (env : Environment) (localOnly : Bool) : IO UInt32 := do
   let entries :=
     if localOnly then env.constants.map₂.toList
-    else env.constants.map₁.toList ++ env.constants.map₂.toList
+    else env.constants.map₁.toArray.toList ++ env.constants.map₂.toList
   let ctx : Core.Context := { fileName := "<env_index>", fileMap := default }
   for (name, cinfo) in entries do
     if isInternalDecl name then
