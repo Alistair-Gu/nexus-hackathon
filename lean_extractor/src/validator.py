@@ -262,6 +262,30 @@ def validate_output(
                 )
             )
 
+        # A theorem without tactic steps still needs an explanation block; a header alone is not a human proof.
+        if isinstance(refined, dict) and not local_steps:
+            refined_thm = next(
+                (
+                    item
+                    for item in refined.get("theorems", [])
+                    if isinstance(item, dict) and str(item.get("id", "")) == thm_id
+                ),
+                None,
+            )
+            has_explanation = refined_thm and any(
+                isinstance(block, dict) and str(block.get("text", "")).strip()
+                for block in refined_thm.get("blocks", [])
+            )
+            if not has_explanation:
+                violations.append(
+                    Violation(
+                        code="missing_term_mode_explanation",
+                        severity="error",
+                        theorem_id=thm_id,
+                        message=f"Theorem `{thm_name}` has no tactic steps and needs a non-empty term-mode explanation block.",
+                    )
+                )
+
         # 3f. Reject hallucinated strong tactic claims not backed by IR tactic heads.
         if thm_id in text_by_thm:
             ir_heads = {

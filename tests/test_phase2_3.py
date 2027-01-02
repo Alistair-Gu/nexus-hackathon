@@ -25,7 +25,7 @@ from ir_builder import build_proof_ir, proof_ir_to_dict  # noqa: E402
 from lean_repl import LeanLspBackend  # noqa: E402
 from lean_runner import ColdLeanBackend, LeanBackend, LeanDiagnostic, VerificationResult, parse_lean_json_diagnostics  # noqa: E402
 from lowerer import lower_proof_ir  # noqa: E402
-from refiner import refine_proof  # noqa: E402
+from refiner import _build_prompt, refine_proof  # noqa: E402
 from repair_loop import (  # noqa: E402
     check_header_lock_invariant,
     check_no_unapproved_placeholders,
@@ -91,6 +91,55 @@ class TestPhase1Regression(unittest.TestCase):
         self.assertTrue(report.passed)
         self.assertIn("add_zero_demo", md)
         self.assertEqual(len(structured["theorems"]), 1)
+
+    def test_term_mode_proofs_receive_human_explanations(self) -> None:
+        raw_extract = {
+            "file": "Pascal.lean",
+            "theorems": [
+                {
+                    "name": "pascal",
+                    "type": "∀ (n k : Nat), Nat.choose (n + 1) (k + 1) = Nat.choose n k + Nat.choose n (k + 1)",
+                    "dependencies": ["Nat.choose_succ_succ"],
+                    "axioms_used": [],
+                    "has_sorry": False,
+                    "span": {"start_line": 1, "start_col": 0, "end_line": 3, "end_col": 50},
+                }
+            ],
+            "steps": [],
+            "diagnostics": [],
+        }
+        lowered = lower_proof_ir(proof_ir_to_dict(build_proof_ir(raw_extract)))
+        from dataclasses import asdict
+
+        lowered_data = asdict(lowered)
+        self.assertEqual(
+            lowered_data["theorems"][0]["dependencies"],
+            ["Nat.choose_succ_succ"],
+        )
+
+        system_prompt, user_prompt = _build_prompt(lowered_data, default_profile(), "standard")
+        self.assertIn("term mode", system_prompt)
+        self.assertIn("Nat.choose_succ_succ", user_prompt)
+
+        structured, _, report, used_fallback = refine_proof(
+            lowered_data,
+            default_profile(),
+            mode="standard",
+            backend="none",
+        )
+        self.assertTrue(used_fallback)
+        self.assertTrue(report.passed)
+        self.assertTrue(structured["theorems"][0]["blocks"][0]["text"])
+        self.assertIn("term-mode proof", structured["theorems"][0]["blocks"][0]["text"])
+
+        from validator import validate_output
+
+        header_only = {"theorems": [{"id": "thm_1", "header": "pascal", "blocks": []}]}
+        header_report = validate_output(lowered_data, header_only, mode="standard")
+        self.assertIn(
+            "missing_term_mode_explanation",
+            {violation.code for violation in header_report.violations},
+        )
 
     def test_parse_lean_json_diagnostics(self) -> None:
         stdout = (
@@ -217,16 +266,6 @@ class TestPhase2BenchmarksAndEngine(unittest.TestCase):
             apply_answer(session, gap.id, "Please fix the syntax")
         self.assertEqual(gap.status, "open")
 
-        with self.assertRaisesRegex(ValueError, "Edit the proposed header"):
-            apply_answer(
-                session,
-                gap.id,
-                {
-                    "kind": "replace_header",
-                    "header_code": session.header_locks[draft.theorems[0].id].header_code,
-                },
-            )
-
         with self.assertRaisesRegex(ValueError, "without a proof body"):
             apply_answer(
                 session,
@@ -249,6 +288,29 @@ class TestPhase2BenchmarksAndEngine(unittest.TestCase):
         self.assertEqual(locks[draft.theorems[0].id].name, "approved_header")
         self.assertEqual(locks[draft.theorems[0].id].binders[0]["name"], "n")
         self.assertEqual(locks[draft.theorems[0].id].conclusion, "n = n")
+
+    def test_header_change_request_accepts_proposed_header_as_is(self) -> None:
+        draft = parse_human_proof_offline("For all n : ℕ, n = n.", session_id="sess_header_same")
+        session = ClarificationSession(session_id="sess_header_same", draft_ir=draft)
+        synthesize_skeleton(session)
+        gap = escalate_semantic_error(
+            session,
+            "Lean rejected the generated theorem header.",
+            target_ref=draft.theorems[0].id,
+            category="header_change_request",
+        )
+        proposed_header = session.header_locks[draft.theorems[0].id].header_code
+
+        apply_answer(
+            session,
+            gap.id,
+            {"kind": "replace_header", "header_code": proposed_header},
+        )
+
+        self.assertEqual(session.header_overrides[draft.theorems[0].id], proposed_header)
+        code, _, locks = synthesize_skeleton(session)
+        self.assertIn(proposed_header + " := by", code)
+        self.assertEqual(locks[draft.theorems[0].id].header_code, proposed_header)
 
     def test_resolved_gap_is_not_reasked_after_reparsing_source(self) -> None:
         source = "For all a, b : ℝ, a / b * b = a."
@@ -467,6 +529,25 @@ class TestPhase3ResolverTriageAndRepair(unittest.TestCase):
         self.assertEqual(session.state, "COMPLETE")
         self.assertEqual(len(fake.calls), 2)
         self.assertIn("rfl", fake.calls[1])
+
+    def test_unapproved_placeholders_do_not_create_header_repair_gap(self) -> None:
+        draft = parse_human_proof_offline("For all n : ℕ, n = n.")
+        session = ClarificationSession(session_id="sess_sorry_guard", draft_ir=draft)
+        synthesize_skeleton(session)
+        backend = FakeLeanBackend([])
+
+        with patch("repair_loop.synthesize_theorem_body", return_value="sorry\nsorry"):
+            outcome = run_synthesis_and_repair(
+                session,
+                lean_backend=backend,
+                llm_backend="none",
+            )
+
+        self.assertEqual(outcome["reason"], "guardrail_violation")
+        self.assertIn("found 2 placeholder(s)", outcome["errors"][0])
+        self.assertEqual(session.state, "FAILED")
+        self.assertFalse(any(g.category == "header_change_request" for g in session.gaps))
+        self.assertEqual(backend.calls, [])
 
     def test_lsp_backend_json_rpc_framing(self) -> None:
         fake_server_code = """

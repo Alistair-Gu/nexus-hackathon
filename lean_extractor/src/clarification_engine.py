@@ -194,9 +194,6 @@ def apply_answer(
         thm = _find_theorem(session.draft_ir, gap.target_ref)
         if thm is None:
             raise ValueError("Could not identify the theorem for this header replacement.")
-        current_lock = session.header_locks.get(thm.id)
-        if current_lock and replacement_header == current_lock.header_code:
-            raise ValueError("Edit the proposed header before applying it as a replacement.")
         session.header_overrides[thm.id] = replacement_header
 
     patch: dict[str, Any] = {}

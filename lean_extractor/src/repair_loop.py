@@ -176,16 +176,21 @@ def run_synthesis_and_repair(
         code, header_ranges = assemble_proof_file(session, bodies, out_path=out_path)
 
         # Anti-cheat invariants BEFORE even accepting verification output.
-        guardrail_errors = check_header_lock_invariant(code, session.header_locks)
-        guardrail_errors.extend(check_no_unapproved_placeholders(bodies, code, session))
+        header_guardrail_errors = check_header_lock_invariant(code, session.header_locks)
+        placeholder_guardrail_errors = check_no_unapproved_placeholders(bodies, code, session)
+        guardrail_errors = header_guardrail_errors + placeholder_guardrail_errors
         if guardrail_errors:
             msg = "\n".join(guardrail_errors)
-            escalate_semantic_error(
-                session,
-                msg,
-                target_ref=session.draft_ir.theorems[0].id,
-                category="header_change_request",
-            )
+            if header_guardrail_errors and not placeholder_guardrail_errors:
+                escalate_semantic_error(
+                    session,
+                    msg,
+                    target_ref=session.draft_ir.theorems[0].id,
+                    category="header_change_request",
+                )
+            else:
+                session.state = "FAILED"
+                session.error_message = msg
             session.repair_attempts.append(
                 {"attempt": max_mechanical_retries - retries_left, "status": "guardrail_violation", "errors": guardrail_errors}
             )

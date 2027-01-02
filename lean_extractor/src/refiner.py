@@ -82,6 +82,12 @@ def _build_prompt(
         "7. Output ONLY valid JSON matching:\n"
         '   {"theorems": [{"id": "thm_1", "header": "...", "warnings": ["..."], '
         '"blocks": [{"text": "...", "ir_refs": ["thm_1.s1"]}]}]}\n'
+        "8. Every theorem must have at least one non-empty human-readable block, even when its `steps` array is empty.\n"
+        "9. An empty `steps` array usually means the proof was written in term mode. Explain the proof at a high level "
+        "using the theorem statement and listed dependencies. The dependency list is transitive, not proof-term "
+        "syntax, so name a dependency only when it clearly supports the statement and do not claim an exact "
+        "application from the list alone. Do not invent hidden intermediate steps. If the term's derivation cannot "
+        "be recovered, say so clearly instead of returning only the theorem header.\n"
     )
 
     user_parts = [
@@ -123,6 +129,19 @@ def _build_deterministic_fallback(lowered_data: dict[str, Any], mode: str, reaso
     for thm in lowered_data.get("theorems", []):
         warnings = list(thm.get("warnings", []))
         blocks = flatten_steps(thm.get("steps", []))
+        if not blocks:
+            statement = str(thm.get("statement", "")).strip()
+            statement_text = f" `{statement}`" if statement else ""
+            blocks = [
+                {
+                    "text": (
+                        f"The theorem states{statement_text}. No tactic-level proof steps were recorded, "
+                        "so this term-mode proof cannot be expanded into intermediate steps here; Lean checks "
+                        "the supplied proof term against the theorem statement."
+                    ),
+                    "ir_refs": [],
+                }
+            ]
         theorems_out.append(
             {
                 "id": str(thm.get("id", "")),

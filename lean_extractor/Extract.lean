@@ -120,7 +120,7 @@ def extractTheorems (env : Environment) : IO (Array Json) := do
           let ranges? ← Lean.findDeclarationRanges? name
           return (fmt.pretty, hyps, conclStr, ranges?)
         ).run' {} {}).run ctx { env := env } |>.toIO'
-        let (tyStr, hypsArr, conclStr, spanField) ← match res with
+        let (tyStr, hypsArr, conclStr, spanField, includeInOutput) ← match res with
           | .ok ((ty, hyps, concl, some ranges), _) =>
               let sp := Json.mkObj [
                 ("start_line", ranges.range.pos.line),
@@ -128,21 +128,23 @@ def extractTheorems (env : Environment) : IO (Array Json) := do
                 ("end_line",   ranges.range.endPos.line),
                 ("end_col",    ranges.range.endPos.column)
               ]
-              pure (ty, hyps, concl, [("span", sp)])
+              pure (ty, hyps, concl, [("span", sp)], true)
           | .ok ((ty, hyps, concl, none), _) =>
-              pure (ty, hyps, concl, [])
+              -- Tactics such as `group` can add theorem helpers without source ranges.
+              pure (ty, hyps, concl, [], false)
           | .error err =>
-              pure (s!"<pp error: {← err.toMessageData.toString}>", #[], "", [])
-        let fields : List (String × Json) := [
-          ("name",         Json.str name.toString),
-          ("type",         Json.str tyStr),
-          ("hypotheses",   Json.arr hypsArr),
-          ("conclusion",   Json.str conclStr),
-          ("dependencies", Json.arr (deps.map Json.str)),
-          ("axioms_used",  Json.arr (axioms.map Json.str)),
-          ("has_sorry",    Json.bool hasSorry)
-        ] ++ spanField
-        out := out.push (Json.mkObj fields)
+              pure (s!"<pp error: {← err.toMessageData.toString}>", #[], "", [], true)
+        if includeInOutput then
+          let fields : List (String × Json) := [
+            ("name",         Json.str name.toString),
+            ("type",         Json.str tyStr),
+            ("hypotheses",   Json.arr hypsArr),
+            ("conclusion",   Json.str conclStr),
+            ("dependencies", Json.arr (deps.map Json.str)),
+            ("axioms_used",  Json.arr (axioms.map Json.str)),
+            ("has_sorry",    Json.bool hasSorry)
+          ] ++ spanField
+          out := out.push (Json.mkObj fields)
     | _ => pure ()
   return out
 

@@ -246,7 +246,9 @@ Display a clear badge/icon for each:
 | `multiple_mathlib_matches` | Multiple Lean declarations matched closely in `env_resolver` | Ranked candidate picker showing signatures |
 | `unjustified_step` | Hand-waved/uncited step or unsolved goal after repair retries | Supply lemma/hint, mark `sorry`, or add `axiom` |
 | `semantic_verification_error` | Lean compiler reported a semantic error (type mismatch, missing instance) | Show diagnostic + free-text edit/answer |
-| `header_change_request` | Lean rejected a locked theorem header or the repair loop detected a header-lock violation | Show the Lean diagnostics and an editable draft seeded with the generated header. The user must edit and explicitly approve a replacement; verify it with Lean before synthesizing the proof body. Never accept free-text clarification as a header replacement. |
+| `header_change_request` | Lean rejected a locked theorem header or the repair loop detected a header-lock violation | Show the Lean diagnostics and an editable draft seeded with the generated header. The user may explicitly apply it as-is or edit it; verify it with Lean before synthesizing the proof body. Never accept free-text clarification as a header replacement. |
+
+If proof synthesis is stopped by a safety guardrail (for example, unapproved `sorry`/`admit` placeholders), return `proof_generation_blocked` with the guardrail diagnostics. Do not present a header-replacement prompt unless the header itself violated its lock.
 
 ### 4.3 `answers.json` Format (Frontend → Backend)
 

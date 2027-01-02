@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "lean_extractor" / "src"
@@ -385,8 +386,7 @@ class TestPhase4HttpServer(unittest.TestCase):
                 self.assertIn("replace_header", retry["error"])
                 self.assertEqual(len(backend.verified_code), 1)
 
-                replacement = "theorem approved_header (n : Nat) : n = n"
-                status, unchanged = self._req(
+                status, reapplied = self._req(
                     base,
                     "POST",
                     "/api/formalize",
@@ -400,10 +400,15 @@ class TestPhase4HttpServer(unittest.TestCase):
                         },
                     },
                 )
-                self.assertEqual(status, 400)
-                self.assertIn("Edit the proposed header", unchanged["error"])
-                self.assertEqual(len(backend.verified_code), 1)
+                self.assertEqual(status, 200)
+                self.assertEqual(len(backend.verified_code), 2)
+                self.assertEqual(reapplied["status"], "needs_clarification")
+                header_gap = next(
+                    gap for gap in reapplied["gaps"]
+                    if gap["category"] == "header_change_request"
+                )
 
+                replacement = "theorem approved_header (n : Nat) : n = n"
                 status, accepted = self._req(
                     base,
                     "POST",
@@ -421,7 +426,7 @@ class TestPhase4HttpServer(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(accepted["status"], "verified")
                 self.assertIn(replacement, accepted["lean_source"])
-                self.assertEqual(len(backend.verified_code), 2)
+                self.assertEqual(len(backend.verified_code), 3)
 
                 status, staged = self._req(
                     base,
@@ -456,7 +461,49 @@ class TestPhase4HttpServer(unittest.TestCase):
                     staged_retry["header_locks"]["draft_thm_1"]["header_code"],
                     replacement,
                 )
-                self.assertEqual(len(backend.verified_code), 4)
+                self.assertEqual(len(backend.verified_code), 5)
+            finally:
+                srv.shutdown()
+                t.join(timeout=2)
+                srv.server_close()
+
+    def test_unapproved_placeholder_failure_is_not_a_header_repair_request(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = AppContext(
+                out_root=Path(tmp) / "out",
+                style_path=Path(tmp) / "out" / "style" / "profile.json",
+                default_llm_backend="none",
+                lean_backend=AcceptingLeanBackend(),
+            )
+            srv = create_server("127.0.0.1", 0, ctx)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+            def blocked_synthesis(session, **_kwargs):
+                session.proof_code = "theorem test : True := by\n  sorry\n"
+                return {
+                    "completed": False,
+                    "reason": "guardrail_violation",
+                    "errors": [
+                        "Unapproved `sorry`/`admit` detected: found 1 placeholder(s), but user only approved 0 step(s)."
+                    ],
+                }
+
+            try:
+                with patch("server.run_synthesis_and_repair", side_effect=blocked_synthesis):
+                    status, result = self._req(
+                        base,
+                        "POST",
+                        "/api/formalize",
+                        {"statement": "For all n : Nat, n = n.", "backend": "none"},
+                    )
+
+                self.assertEqual(status, 200)
+                self.assertEqual(result["status"], "proof_generation_blocked")
+                self.assertFalse(result["verified"])
+                self.assertEqual(result["gaps"], [])
+                self.assertIn("Unapproved `sorry`/`admit`", result["validation"]["diagnostics"][0]["message"])
             finally:
                 srv.shutdown()
                 t.join(timeout=2)

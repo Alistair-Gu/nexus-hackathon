@@ -487,14 +487,33 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         }
                     else:
                         verified = bool(outcome and outcome.get("completed"))
-                        status = "verified" if verified else "validation_failed"
+                        guardrail_blocked = bool(
+                            outcome and outcome.get("reason") == "guardrail_violation"
+                        )
+                        status = (
+                            "verified"
+                            if verified
+                            else "proof_generation_blocked"
+                            if guardrail_blocked
+                            else "validation_failed"
+                        )
                         lean_source = session.proof_code
                         last_verification = session.last_verification or {}
+                        diagnostics = (
+                            [
+                                {"severity": "error", "message": str(error)}
+                                for error in outcome.get("errors", [])
+                            ]
+                            if guardrail_blocked and outcome
+                            else last_verification.get("diagnostics", [])
+                        )
                         validation = {
                             "passed": verified,
-                            "diagnostics": last_verification.get("diagnostics", []),
+                            "diagnostics": diagnostics,
                             "message": "" if verified else str(
-                                outcome.get("reason", "Proof synthesis or Lean verification failed.")
+                                "Proof synthesis was blocked by safety checks."
+                                if guardrail_blocked
+                                else outcome.get("reason", "Proof synthesis or Lean verification failed.")
                                 if outcome
                                 else "Proof synthesis did not run."
                             ),

@@ -36,6 +36,7 @@ class LoweredTheorem:
     id: str
     name: str
     statement: str
+    dependencies: list[str]
     axioms_used: list[str]
     has_sorry: bool
     has_custom_axioms: bool
@@ -213,6 +214,7 @@ def lower_proof_ir(ir: dict[str, Any]) -> LoweredProof:
                 id=str(thm.get("id", "")),
                 name=str(thm.get("name", "")),
                 statement=str(thm.get("type", "")),
+                dependencies=[str(dep) for dep in thm.get("dependencies", [])],
                 axioms_used=axioms,
                 has_sorry=has_sorry,
                 has_custom_axioms=has_custom_axioms,

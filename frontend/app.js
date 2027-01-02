@@ -1182,7 +1182,7 @@ theorem double_zero (n : Nat) :
               card.appendChild(diagnosticList);
             }
             const suggestion = document.createElement("div");
-            suggestion.textContent = "The draft below is the generated header, not an automatic correction. Edit it to address the diagnostic. Applying it explicitly replaces the locked header, and Lean will verify it again before proof synthesis.";
+            suggestion.textContent = "The draft below is the generated header, not an automatic correction. You can apply it as-is or edit it to address the diagnostic. Lean will verify it before proof synthesis.";
             card.appendChild(suggestion);
             const headerInput = document.createElement("textarea");
             headerInput.className = "custom-answer";
@@ -1199,11 +1199,6 @@ theorem double_zero (n : Nat) :
               const headerCode = headerInput.value.trim();
               if (!headerCode) {
                 showToast("Enter a replacement theorem header first.");
-                return;
-              }
-              const originalHeader = typeof gap === "object" && gap ? gap.proposed_header || "" : "";
-              if (headerCode.replace(/\s+/g, " ") === originalHeader.replace(/\s+/g, " ")) {
-                showToast("Edit the proposed header before applying it as a replacement.");
                 return;
               }
               formalizeHumanStatement({
@@ -1300,12 +1295,16 @@ theorem double_zero (n : Nat) :
         setStatus("Lean proof verified by the Lean checker.", "success-label");
         footerStatus.textContent = "Lean verified";
         useButton.disabled = false;
-      } else if (result.status === "validation_failed") {
+      } else if (["validation_failed", "proof_generation_blocked"].includes(result.status)) {
         const diagnostics = (validation.diagnostics || []).map((diagnostic) =>
           `• ${diagnostic.line ? `${diagnostic.line}:${diagnostic.col || 0} ` : ""}${diagnostic.message || "Lean validation failed."}`
         );
-        setStatus(["Lean rejected this proof.", ...(diagnostics.length ? diagnostics : [validation.message || "Lean validation failed."])].join("\n"), "warning-label");
-        footerStatus.textContent = "Lean validation failed";
+        const blockedByGuardrail = result.status === "proof_generation_blocked";
+        setStatus([
+          blockedByGuardrail ? "Proof generation blocked by safety checks." : "Lean rejected this proof.",
+          ...(diagnostics.length ? diagnostics : [validation.message || "Lean validation failed."])
+        ].join("\n"), "warning-label");
+        footerStatus.textContent = blockedByGuardrail ? "Proof synthesis blocked" : "Lean validation failed";
       } else {
         setStatus(validation.message || "Proof generated but Lean validation is unavailable; do not treat it as verified.", "warning-label");
         footerStatus.textContent = "Not verified · Lean unavailable";
