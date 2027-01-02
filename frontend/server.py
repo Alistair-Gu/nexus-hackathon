@@ -22,6 +22,8 @@ STYLE_FILE = ROOT / "output" / "style" / "profile.json"
 EXTRACTOR_CLI = ROOT / "lean_extractor" / "src" / "cli.py"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 VALID_MODES = {"concise", "standard", "annotated"}
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_STYLE: dict[str, Any] = {
     "exposition_order": "match_lean",
     "layout": "flowing_paragraphs",
@@ -97,10 +99,8 @@ def parse_chat_json(value: str) -> dict[str, Any]:
 
 def chat_completion_json(messages: list[dict[str, str]]) -> dict[str, Any]:
     key = load_api_key()
-    base_url = os.environ.get(
-        "OPENAI_BASE_URL", "https://api.openai-next.com/v1"
-    ).rstrip("/")
-    model = os.environ.get("OPENAI_MODEL", "claude-sonnet-5")
+    base_url = os.environ.get("OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL).rstrip("/")
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
     url = f"{base_url}/chat/completions"
     body = json.dumps(
         {
@@ -419,8 +419,8 @@ def run_extractor(source: str, mode: Any, project_dir: Any) -> dict[str, Any]:
         )
 
     api_key = load_api_key()
-    base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai-next.com/v1").rstrip("/")
-    model = os.environ.get("OPENAI_MODEL", "claude-sonnet-5")
+    base_url = os.environ.get("OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL).rstrip("/")
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
     output_root = ROOT / "output"
     try:
         with tempfile.TemporaryDirectory(prefix="lean-assistant-", dir=ROOT) as work_dir:

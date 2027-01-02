@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -7,6 +9,24 @@ import server
 
 
 class BackendTests(unittest.TestCase):
+    @patch.object(server, "load_api_key", return_value="test-key")
+    def test_openai_request_uses_readme_defaults(self, _load_key):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": '{"ok": true}'}}]}
+        ).encode()
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(server.urllib.request, "urlopen", return_value=response) as urlopen,
+        ):
+            result = server.chat_completion_json([])
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(json.loads(request.data)["model"], "gpt-4o-mini")
+        self.assertEqual(result, {"ok": True})
+
     def test_rejects_invalid_mode_and_project_directory_types(self):
         with self.assertRaises(server.ApiError) as mode_error:
             server.run_extractor("theorem t : True := trivial", [], None)
