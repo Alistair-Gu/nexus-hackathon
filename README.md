@@ -23,7 +23,7 @@ For OpenAI or an OpenAI-compatible provider, configure the key, base URL, and mo
 ```bash
 export OPENAI_API_KEY="your-new-key"
 export OPENAI_BASE_URL="https://api.openai.com/v1"
-export OPENAI_MODEL="your-mode;"
+export OPENAI_MODEL="gpt-4o-mini"
 
 python3 lean_extractor/src/server.py \
   --host 127.0.0.1 \
@@ -88,7 +88,7 @@ An end-to-end **Lean 4 ↔ Human Proof** translation pipeline built around a str
 - **Browser:** Any current browser with JavaScript enabled
 - **Optional:** `curl` for health checks and API troubleshooting
 - **Optional LLM config:**
-  - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-3.5-flash-lite`)
+  - **Gemini:** `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-3.1-flash-lite`)
   - **OpenAI-compatible endpoint:** `OPENAI_BASE_URL`, `OPENAI_MODEL` (default `gpt-4o-mini`), and `OPENAI_API_KEY`
 
 ### 1. Install or verify Lean and build the extractor
@@ -298,8 +298,12 @@ Restart `server.py` after pulling the latest code. The browser workbench uses `P
 ### 7. Run Unit & Benchmark Tests (No Lean or API Key Required)
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 benchmarks/run_benchmarks.py
 ```
+
+The runner validates every JSONL suite, evaluates the Phase 2 complete/incomplete cases,
+and runs the backend regression suite. GitHub Actions runs this command and
+builds the Lean extractor on pushes and pull requests.
 
 ---
 
@@ -323,6 +327,8 @@ output/
 ├── sync/<workspace_id>.json           # Phase 4: linked SyncWorkspace & snapshots
 └── env_index/<cache>.sqlite           # Phase 3: cached SQLite FTS5 declaration index
 ```
+
+Only `output/style/profile.json` is tracked; the other output files are ignored runtime data.
 
 ---
 
