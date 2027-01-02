@@ -16,9 +16,7 @@
 │   ├── index.html                    # Workbench and sync workspace markup
 │   ├── app.js                        # UI state and calls to the local API
 │   ├── styles.css                    # Layout and visual styles
-│   ├── favicon.svg                    # Browser tab icon
-│   ├── server.py                     # Alternate local API server
-│   └── test_server.py                # Frontend server tests
+│   └── favicon.svg                    # Browser tab icon
 ├── lean_extractor/                   # Lean extractor and Python translation backend
 │   ├── Extract.lean                  # Lean InfoTree proof extraction
 │   ├── EnvIndex.lean                 # Lean declaration index export

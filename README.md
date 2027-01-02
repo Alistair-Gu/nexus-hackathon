@@ -302,7 +302,7 @@ python3 benchmarks/run_benchmarks.py
 ```
 
 The runner validates every JSONL suite, evaluates the Phase 2 complete/incomplete cases,
-and runs the backend and frontend regression suites. GitHub Actions runs this command and
+and runs the backend regression suite. GitHub Actions runs this command and
 builds the Lean extractor on pushes and pull requests.
 
 ---

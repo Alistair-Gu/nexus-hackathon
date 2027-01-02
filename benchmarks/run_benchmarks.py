@@ -112,20 +112,19 @@ def run_scenario_regressions(
 
 
 def run_regression_suites() -> None:
-    for start_dir in ("tests", "frontend"):
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                str(ROOT / start_dir),
-                "-v",
-            ],
-            cwd=ROOT,
-            check=True,
-        )
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            str(ROOT / "tests"),
+            "-v",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
 
 
 def main() -> int:
@@ -142,7 +141,7 @@ def main() -> int:
         suites["phase4_sync"],
     )
     print(
-        "Scenario regressions passed; running the full backend and frontend suites."
+        "Scenario regressions passed; running the full backend regression suite."
     )
     run_regression_suites()
     return 0
