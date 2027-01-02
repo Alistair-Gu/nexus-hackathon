@@ -125,8 +125,12 @@ def build_theorem_header(thm: DraftTheorem) -> tuple[str, list[dict[str, str]], 
 
     # Explicit / user-approved hypotheses.
     for idx, hyp in enumerate(thm.hypotheses, start=1):
+        if not hyp.lean_expr:
+            raise SynthesisBlockedError(
+                f"Hypothesis `{hyp.name}` has no resolved Lean proposition."
+            )
         h_name = _sanitize_ident(hyp.name or f"h{idx}", f"h{idx}")
-        h_expr = (hyp.lean_expr or hyp.raw_text).strip()
+        h_expr = hyp.lean_expr.strip()
         binders_str.append(f"({h_name} : {h_expr})")
         binders_meta.append({"name": h_name, "type": h_expr, "binder_info": "explicit"})
 

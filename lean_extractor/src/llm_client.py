@@ -1,7 +1,7 @@
 """Shared stdlib-only LLM client for Phase 1, 2, and 3 modules.
 
 Supports:
-  - Google Gemini (`GEMINI_API_KEY`, default model `gemini-3.5-flash-lite`)
+  - Google Gemini (`GEMINI_API_KEY`, default model `gemini-3.1-flash-lite`)
   - OpenAI-compatible HTTP APIs (`OPENAI_BASE_URL`, `OPENAI_MODEL`, optional `OPENAI_API_KEY`)
   - Offline mode (`none`)
 """
@@ -115,7 +115,7 @@ def call_gemini(
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise LLMNotConfiguredError("GEMINI_API_KEY is not set.")
-    chosen_model = model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    chosen_model = model or os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{chosen_model}:generateContent"

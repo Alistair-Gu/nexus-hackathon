@@ -97,6 +97,16 @@ def _apply_patch(
                 param.type_expr = new_ty
                 param.type_source = "user_resolved"
 
+    if patch.get("replace_hypothesis"):
+        hypothesis_id = str(patch["replace_hypothesis"])
+        hyp = next((item for item in thm.hypotheses if item.id == hypothesis_id), None)
+        if hyp is not None:
+            hyp.lean_expr = str(patch.get("lean_expr") or resolution.value or "")
+            hyp.source = "user_resolved"
+
+    if patch.get("goal_expr_lean"):
+        thm.goal_expr_lean = str(patch["goal_expr_lean"])
+
     # Implicit hypothesis addition.
     if patch.get("add_hypothesis"):
         hyp_expr = str(patch["add_hypothesis"])
@@ -220,7 +230,15 @@ def apply_answer(
         if not patch and gap.category == "missing_type" and resolution.value:
             patch = {"type_expr": str(resolution.value)}
         if not patch and gap.category == "implicit_hypothesis" and resolution.value:
-            patch = {"add_hypothesis": str(resolution.value)}
+            if ".hypothesis:" in gap.target_ref:
+                patch = {
+                    "replace_hypothesis": gap.target_ref.rsplit(":", 1)[1],
+                    "lean_expr": str(resolution.value),
+                }
+            else:
+                patch = {"add_hypothesis": str(resolution.value)}
+        if not patch and gap.category == "goal_translation" and resolution.value:
+            patch = {"goal_expr_lean": str(resolution.value)}
     else:
         raw_str = answer.strip()
         if not raw_str:
@@ -246,7 +264,15 @@ def apply_answer(
             if gap.category == "missing_type":
                 patch = {"type_expr": raw_str}
             elif gap.category == "implicit_hypothesis":
-                patch = {"add_hypothesis": raw_str}
+                if ".hypothesis:" in gap.target_ref:
+                    patch = {
+                        "replace_hypothesis": gap.target_ref.rsplit(":", 1)[1],
+                        "lean_expr": raw_str,
+                    }
+                else:
+                    patch = {"add_hypothesis": raw_str}
+            elif gap.category == "goal_translation":
+                patch = {"goal_expr_lean": raw_str}
             elif gap.category == "unjustified_step":
                 resolution.kind = "supply_lemma"
                 resolution.lemma_text = raw_str

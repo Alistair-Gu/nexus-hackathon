@@ -76,15 +76,13 @@ def default_profile() -> StyleProfile:
 
 
 
-def resolve_profile_path(path: Path) -> Path:
-    """Resolve `path` and keep repository-relative paths inside `output/`; explicit absolute paths are caller-configured."""
-    root = PROFILE_ROOT.resolve()
+def resolve_profile_path(path: Path, root: Path = PROFILE_ROOT) -> Path:
+    """Resolve a profile path and require it to stay inside the configured output root."""
+    root = root.expanduser().resolve()
     candidate = path.expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
     resolved = candidate.resolve()
-    if path.expanduser().is_absolute():
-        return resolved
     if resolved != root and root not in resolved.parents:
         raise ValueError(
             f"Style profile path must stay inside `{root}`."
@@ -92,13 +90,18 @@ def resolve_profile_path(path: Path) -> Path:
     return resolved
 
 
-def load_profile(path: Path = DEFAULT_PROFILE_PATH, create_if_missing: bool = True) -> StyleProfile:
+def load_profile(
+    path: Path = DEFAULT_PROFILE_PATH,
+    create_if_missing: bool = True,
+    *,
+    root: Path = PROFILE_ROOT,
+) -> StyleProfile:
     """Load and validate a StyleProfile JSON file, optionally initializing defaults."""
-    path = resolve_profile_path(path)
+    path = resolve_profile_path(path, root=root)
     if not path.exists():
         profile = default_profile()
         if create_if_missing:
-            save_profile(profile, path)
+            save_profile(profile, path, root=root)
         return profile
 
     raw: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
@@ -118,8 +121,13 @@ def load_profile(path: Path = DEFAULT_PROFILE_PATH, create_if_missing: bool = Tr
     return profile
 
 
-def save_profile(profile: StyleProfile, path: Path = DEFAULT_PROFILE_PATH) -> Path:
-    path = resolve_profile_path(path)
+def save_profile(
+    profile: StyleProfile,
+    path: Path = DEFAULT_PROFILE_PATH,
+    *,
+    root: Path = PROFILE_ROOT,
+) -> Path:
+    path = resolve_profile_path(path, root=root)
     profile.validate()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(asdict(profile), indent=2, ensure_ascii=False) + "\n"

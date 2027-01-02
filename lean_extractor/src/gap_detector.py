@@ -260,6 +260,26 @@ def detect_gaps(
         thm.open_gap_ids = []
         goal_text = thm.goal_expr_lean or thm.goal_expr_raw
 
+        if not thm.goal_expr_lean:
+            register(
+                Gap(
+                    id="",
+                    category="goal_translation",
+                    severity="blocking",
+                    status="open",
+                    origin="deterministic_checker",
+                    target_ref=f"{thm.id}.goal_expr_lean",
+                    trigger_text=thm.goal_expr_raw,
+                    question=(
+                        f"Provide a Lean proposition for the explicit goal "
+                        f"`{thm.goal_expr_raw}`."
+                    ),
+                    span=thm.span,
+                    allow_free_text=True,
+                    dedup_key=f"{thm.id}:goal_translation",
+                )
+            )
+
         # 1. Missing types — group untyped parameters AND unbound formula variables into one prompt.
         untyped = [p for p in thm.parameters if not p.type_expr]
         declared_names = {p.name for p in thm.parameters} | {h.name for h in thm.hypotheses}
@@ -300,6 +320,28 @@ def detect_gaps(
                     options=_suggest_type_options(goal_text),
                     allow_free_text=True,
                     dedup_key=f"{thm.id}:missing_type:{','.join(sorted(missing_names))}",
+                )
+            )
+
+        for hyp in thm.hypotheses:
+            if hyp.lean_expr:
+                continue
+            register(
+                Gap(
+                    id="",
+                    category="implicit_hypothesis",
+                    severity="blocking",
+                    status="open",
+                    origin="deterministic_checker",
+                    target_ref=f"{thm.id}.hypothesis:{hyp.id}",
+                    trigger_text=hyp.raw_text,
+                    question=(
+                        f"Provide a Lean proposition for the explicit assumption "
+                        f"`{hyp.raw_text}`."
+                    ),
+                    span=hyp.span,
+                    allow_free_text=True,
+                    dedup_key=f"{thm.id}:hypothesis_translation:{hyp.id}",
                 )
             )
 

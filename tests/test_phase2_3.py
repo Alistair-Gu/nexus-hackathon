@@ -32,7 +32,7 @@ from repair_loop import (  # noqa: E402
     run_synthesis_and_repair,
 )
 from skeleton_synthesizer import SynthesisBlockedError, synthesize_skeleton, verify_skeleton  # noqa: E402
-from style_memory import default_profile  # noqa: E402
+from style_memory import default_profile, resolve_profile_path  # noqa: E402
 
 
 class FakeLeanBackend(LeanBackend):
@@ -50,6 +50,14 @@ class FakeLeanBackend(LeanBackend):
 
 
 class TestPhase1Regression(unittest.TestCase):
+    def test_style_profile_paths_cannot_escape_output_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "output"
+            valid = root / "style" / "profile.json"
+            self.assertEqual(resolve_profile_path(valid, root=root), valid.resolve())
+            with self.assertRaisesRegex(ValueError, "must stay inside"):
+                resolve_profile_path(Path(tmp) / "outside.json", root=root)
+
     def test_structured_binders_and_offline_refiner(self) -> None:
         raw_extract = {
             "file": "Demo.lean",
@@ -177,6 +185,69 @@ Apply $\operatorname{Nat.add_zero}$.
         theorem = draft.theorems[0]
         self.assertEqual(theorem.parameters[0].type_expr, "Nat")
         self.assertEqual(theorem.goal_expr_lean, "n + 0 = n")
+
+    def test_suppose_prove_requires_clarification_for_english_predicates(self) -> None:
+        untyped = parse_human_proof_offline(
+            "Suppose n is even; prove n + n is even."
+        ).theorems[0]
+        self.assertIsNone(untyped.hypotheses[0].lean_expr)
+        self.assertIsNone(untyped.goal_expr_lean)
+        self.assertIsNone(untyped.parameters[0].type_expr)
+        untyped_gaps = detect_gaps(
+            parse_human_proof_offline(
+                "Suppose n is even; prove n + n is even."
+            )
+        )
+        self.assertTrue(
+            {"missing_type", "implicit_hypothesis", "goal_translation"}
+            <= {gap.category for gap in untyped_gaps}
+        )
+
+        draft = parse_human_proof_offline(
+            r"""\begin{theorem}
+Suppose n : Nat is even; prove n + n is even.
+\end{theorem}
+\begin{proof}
+By the definition of evenness.
+\end{proof}"""
+        )
+        theorem = draft.theorems[0]
+        self.assertIsNone(theorem.hypotheses[0].lean_expr)
+        self.assertIsNone(theorem.goal_expr_lean)
+        self.assertEqual(theorem.parameters[0].type_expr, "Nat")
+        self.assertEqual(theorem.steps[0].human_text, "By the definition of evenness.")
+        session = ClarificationSession(session_id="latex_even", draft_ir=draft)
+        refresh_gaps(session, include_body_gaps=False)
+        hypothesis_gap = next(
+            gap for gap in session.blocking_open_gaps()
+            if gap.category == "implicit_hypothesis"
+        )
+        goal_gap = next(
+            gap for gap in session.blocking_open_gaps()
+            if gap.category == "goal_translation"
+        )
+        apply_answer(session, hypothesis_gap.id, "n % 2 = 0", include_body_gaps=False)
+        apply_answer(
+            session,
+            goal_gap.id,
+            "(n + n) % 2 = 0",
+            include_body_gaps=False,
+        )
+        self.assertEqual(session.blocking_open_gaps(), [])
+        skeleton, _, _ = synthesize_skeleton(session)
+        self.assertIn("(h1 : n % 2 = 0)", skeleton)
+        self.assertIn(": (n + n) % 2 = 0", skeleton)
+
+    def test_untranslatable_explicit_hypothesis_requires_user_lean_expression(self) -> None:
+        draft = parse_human_proof_offline("Suppose n is positive; prove n = n.")
+        session = ClarificationSession(session_id="untranslated_hypothesis", draft_ir=draft)
+        refresh_gaps(session)
+        gap = next(g for g in session.blocking_open_gaps() if ".hypothesis:" in g.target_ref)
+        apply_answer(session, gap.id, "0 < n")
+        self.assertEqual(session.draft_ir.theorems[0].hypotheses[0].lean_expr, "0 < n")
+        self.assertFalse(
+            any(".hypothesis:" in g.target_ref for g in session.blocking_open_gaps())
+        )
 
 
 class TestPhase2BenchmarksAndEngine(unittest.TestCase):
@@ -492,7 +563,25 @@ class TestPhase3ResolverTriageAndRepair(unittest.TestCase):
 
         # Anti-cheat 1: Header-lock violation.
         bad_code = "theorem foo (n : Int) : n = n := by\n  rfl\n"
-        self.assertTrue(check_header_lock_invariant(bad_code, session.header_locks))
+        header_errors = check_header_lock_invariant(
+            bad_code,
+            session.header_locks,
+            filename="bad_repair.lean",
+        )
+        self.assertTrue(header_errors)
+        self.assertIn("bad_repair.lean:1:", header_errors[0])
+
+        locked_id, lock = next(iter(session.header_locks.items()))
+        binder_prefix, conclusion = lock.header_code.rsplit(":", 1)
+        mutated_header = f"{binder_prefix} (extra : True) :{conclusion} := by\n  trivial\n"
+        self.assertTrue(
+            check_header_lock_invariant(
+                mutated_header,
+                {locked_id: lock},
+                {locked_id: (1, 1)},
+                filename="mutated.lean",
+            )
+        )
 
         # Anti-cheat 2: Unapproved sorry & axiom.
         ph_violations = check_no_unapproved_placeholders(

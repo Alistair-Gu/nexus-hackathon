@@ -85,6 +85,48 @@ class RejectingHeaderLeanBackend:
 
 
 class TestPhase4DiffAndSyncEngine(unittest.TestCase):
+    def test_roundtrip_audit_detects_dropped_or_changed_hypothesis(self) -> None:
+        lean_text = (
+            "theorem positive_add (n : Nat) (h : n > 0) : n + 0 = n := by\n"
+            "  simp\n"
+        )
+        ws = SyncWorkspace(
+            workspace_id="hypothesis_audit",
+            lean_text=lean_text,
+            human_text="## positive_add\nStatement: `theorem positive_add (n : Nat) : n + 0 = n`",
+        )
+        report = roundtrip_check(ws)
+        self.assertIn(
+            "hypothesis_not_disclosed",
+            {issue["code"] for issue in report["issues"]},
+        )
+
+        ws.human_text = (
+            "## positive_add\n"
+            "Statement: `theorem positive_add (n : Nat) (h : n ≥ 0) : n + 0 = n`"
+        )
+        report = roundtrip_check(ws)
+        self.assertIn(
+            "hypothesis_not_disclosed",
+            {issue["code"] for issue in report["issues"]},
+        )
+
+        ws.human_text = (
+            "## positive_add\n"
+            "Statement: `theorem positive_add (n : Nat) (h : n > 0) : n + 1 = n`"
+        )
+        report = roundtrip_check(ws)
+        self.assertIn(
+            "conclusion_not_disclosed",
+            {issue["code"] for issue in report["issues"]},
+        )
+
+        ws.human_text = (
+            "## positive_add\n"
+            "Statement: `theorem positive_add (n : Nat) (h : n > 0) : n + 0 = n`"
+        )
+        self.assertTrue(roundtrip_check(ws)["passed"])
+
     def test_cosmetic_edit_zero_updates_and_preserves_comments(self) -> None:
         ws = init_workspace(lean_text=MULTI_THM_LEAN, llm_backend="none")
         edited = MULTI_THM_LEAN.replace("  rfl", "  -- just reflexivity\n  rfl\n")
@@ -215,6 +257,21 @@ class TestPhase4DiffAndSyncEngine(unittest.TestCase):
 
 
 class TestPhase4HttpServer(unittest.TestCase):
+    def test_app_context_confines_style_profile_to_output_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output_root = Path(tmp) / "out"
+            ctx = AppContext(out_root=output_root, lean_backend=AcceptingLeanBackend())
+            self.assertEqual(
+                ctx.style_path,
+                output_root.resolve() / "style" / "profile.json",
+            )
+            with self.assertRaisesRegex(ValueError, "must stay inside"):
+                AppContext(
+                    out_root=output_root,
+                    style_path=Path(tmp) / "outside.json",
+                    lean_backend=AcceptingLeanBackend(),
+                )
+
     def _req(self, base: str, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {"Content-Type": "application/json"} if body is not None else {}
