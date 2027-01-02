@@ -292,14 +292,10 @@ def run_extractor(
     if project_dir is None:
         project_dir = _PARENT
 
-    if project_dir is not None:
-        if not project_dir.exists():
-            raise FileNotFoundError(f"Project directory not found: `{project_dir}`")
-        cmd = ["lake", "env", str(abs_bin), str(abs_file)]
-        cwd = str(project_dir.resolve())
-    else:
-        cmd = [str(abs_bin), str(abs_file)]
-        cwd = None
+    if not project_dir.exists():
+        raise FileNotFoundError(f"Project directory not found: `{project_dir}`")
+    cmd = ["lake", "env", str(abs_bin), str(abs_file)]
+    cwd = str(project_dir.resolve())
 
     proc = subprocess.run(
         cmd,

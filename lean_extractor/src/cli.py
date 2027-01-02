@@ -19,7 +19,6 @@ for _p in (_HERE, _PARENT):
 from ir_builder import build_proof_ir, proof_ir_to_dict  # noqa: E402
 from lean_runner import (  # noqa: E402
     default_extract_bin as _default_extract_bin,
-    detect_lake_root as _detect_lake_root,
     resolve_project_dir,
     run_extractor as _run_extractor,
     uses_mathlib,

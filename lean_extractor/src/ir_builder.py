@@ -156,14 +156,6 @@ def _deduplicate_steps(raw_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-def _assign_ids(steps: list[ProofStep], prefix: str) -> None:
-    """Assign hierarchical, deterministic IDs (e.g., thm_1.s1, thm_1.s1.1)."""
-    for idx, step in enumerate(steps, start=1):
-        step.id = f"{prefix}.{idx}" if prefix.endswith("s") is False and "." in prefix else f"{prefix}{idx}"
-        if step.children:
-            _assign_ids(step.children, f"{step.id}.")
-
-
 def _build_step_tree(raw_steps: list[dict[str, Any]], id_prefix: str) -> list[ProofStep]:
     """Nest tactic steps strictly by source-span containment."""
     deduped = _deduplicate_steps(raw_steps)
@@ -253,7 +245,6 @@ def build_proof_ir(raw: dict[str, Any]) -> ProofIR:
 
         step_tree = _build_step_tree(matched_steps, thm_id)
         axioms = [str(a) for a in thm.get("axioms_used", [])]
-        dependencies = [str(d) for d in thm.get("dependencies", []) if isinstance(d, str)]
         has_sorry = bool(thm.get("has_sorry", False)) or _subtree_has_sorry(step_tree)
         hyps = [
             HypothesisIR(

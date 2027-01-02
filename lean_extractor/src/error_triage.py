@@ -26,7 +26,6 @@ SEMANTIC_ERROR_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("type_mismatch", re.compile(r"type mismatch", re.IGNORECASE)),
     ("failed_instance", re.compile(r"failed to synthesize(?:\s+instance)?", re.IGNORECASE)),
     ("function_expected", re.compile(r"function expected", re.IGNORECASE)),
-    ("unknown_identifier", re.compile(r"unknown identifier|unknown constant", re.IGNORECASE)),
     ("application_type_mismatch", re.compile(r"application type mismatch", re.IGNORECASE)),
 ]
 
