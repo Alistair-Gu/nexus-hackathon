@@ -674,6 +674,21 @@ body.sidebar-collapsed .learn-about-arrow {
     flex:none;
   }
 
+/* Keep Extract proof / Generate Lean visible when the editor is tall. */
+.extract-card.lean-card,
+.extract-card.human-statement-card {
+    position: relative;
+  }
+
+.extract-card.lean-card > .card-footer,
+.extract-card.human-statement-card > .card-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: #fff;
+    box-shadow: 0 -8px 16px rgba(20, 53, 39, 0.04);
+  }
+
 body.sidebar-collapsed .learn-about {
     margin:0 auto 8px;
   }

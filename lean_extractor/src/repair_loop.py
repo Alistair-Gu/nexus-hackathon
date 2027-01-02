@@ -17,19 +17,72 @@ SORRY_TOKEN_RE = re.compile(r"\b(sorry|admit)\b")
 AXIOM_DECL_RE = re.compile(r"^\s*axiom\s+([a-zA-Z_][a-zA-Z0-9_']*)\b", re.MULTILINE)
 
 
+def _top_level_header_followed_by_assign(code: str, header: str) -> bool:
+    """True when `header` occurs outside nested delimiters and is followed by `:=`."""
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    closers = set(pairs.values())
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    index = 0
+    while index < len(code):
+        char = code[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == "-" and index + 1 < len(code) and code[index + 1] == "-":
+            newline = code.find("\n", index)
+            index = len(code) if newline < 0 else newline + 1
+            continue
+        if char == "/" and index + 1 < len(code) and code[index + 1] == "-":
+            close = code.find("-/", index + 2)
+            index = len(code) if close < 0 else close + 2
+            continue
+        if char == '"':
+            in_string = True
+            index += 1
+            continue
+        if char in pairs:
+            stack.append(pairs[char])
+            index += 1
+            continue
+        if char in closers:
+            if stack and stack[-1] == char:
+                stack.pop()
+            index += 1
+            continue
+        if not stack and code.startswith(header, index):
+            tail = code[index + len(header):].lstrip()
+            if tail.startswith(":="):
+                return True
+        index += 1
+    return False
+
+
 def check_header_lock_invariant(
     code: str,
     header_locks: dict[str, HeaderLock],
 ) -> list[str]:
-    """Verify every locked theorem header string remains intact verbatim in `code`."""
+    """Require each locked header to introduce its declaration, not merely appear as text.
+
+    A substring match lets a candidate keep the original header and wrap it with
+    extra binders. The locked text must occur outside nested delimiters and be
+    followed by `:=`.
+    """
     violations: list[str] = []
     normalized_code = " ".join(code.split())
     for thm_id, lock in header_locks.items():
         expected = " ".join(lock.header_code.split())
-        if expected not in normalized_code:
+        if not expected or not _top_level_header_followed_by_assign(normalized_code, expected):
             violations.append(
                 f"Header-lock violation for `{thm_id}` ({lock.name}): "
-                f"expected `{lock.header_code}` to appear verbatim."
+                f"expected `{lock.header_code}` to appear verbatim before `:=`."
             )
     return violations
 

@@ -79,6 +79,7 @@ class TheoremIR:
     has_custom_axioms: bool
     hypotheses: list[HypothesisIR] = field(default_factory=list)
     conclusion: str = ""
+    dependencies: list[str] = field(default_factory=list)
     steps: list[ProofStep] = field(default_factory=list)
 
 
@@ -252,6 +253,7 @@ def build_proof_ir(raw: dict[str, Any]) -> ProofIR:
 
         step_tree = _build_step_tree(matched_steps, thm_id)
         axioms = [str(a) for a in thm.get("axioms_used", [])]
+        dependencies = [str(d) for d in thm.get("dependencies", []) if isinstance(d, str)]
         has_sorry = bool(thm.get("has_sorry", False)) or _subtree_has_sorry(step_tree)
         hyps = [
             HypothesisIR(
@@ -274,6 +276,7 @@ def build_proof_ir(raw: dict[str, Any]) -> ProofIR:
                 has_custom_axioms=_has_custom_axioms(axioms),
                 hypotheses=hyps,
                 conclusion=str(thm.get("conclusion", "")),
+                dependencies=[str(d) for d in thm.get("dependencies", []) if isinstance(d, str)],
                 steps=step_tree,
             )
         )

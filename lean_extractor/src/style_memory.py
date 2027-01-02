@@ -11,6 +11,9 @@ from typing import Any
 
 
 DEFAULT_PROFILE_PATH = Path("output/style/profile.json")
+# Style profiles are data files under the repository output tree. CLI and HTTP
+# callers may name a profile, but it must stay inside this directory.
+PROFILE_ROOT = Path(__file__).resolve().parents[2] / "output"
 
 ALLOWED_EXPOSITION_ORDER = ("match_lean", "forward", "backward")
 ALLOWED_LAYOUT = ("flowing_paragraphs", "numbered_steps", "structured_bullets")
@@ -71,8 +74,24 @@ def default_profile() -> StyleProfile:
     return StyleProfile()
 
 
+
+def resolve_profile_path(path: Path) -> Path:
+    """Resolve `path` and require it to stay inside the repository `output/` directory."""
+    root = PROFILE_ROOT.resolve()
+    candidate = path.expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    resolved = candidate.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(
+            f"Style profile path must stay inside `{root}`."
+        )
+    return resolved
+
+
 def load_profile(path: Path = DEFAULT_PROFILE_PATH, create_if_missing: bool = True) -> StyleProfile:
     """Load and validate a StyleProfile JSON file, optionally initializing defaults."""
+    path = resolve_profile_path(path)
     if not path.exists():
         profile = default_profile()
         if create_if_missing:
@@ -97,6 +116,7 @@ def load_profile(path: Path = DEFAULT_PROFILE_PATH, create_if_missing: bool = Tr
 
 
 def save_profile(profile: StyleProfile, path: Path = DEFAULT_PROFILE_PATH) -> Path:
+    path = resolve_profile_path(path)
     profile.validate()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(asdict(profile), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

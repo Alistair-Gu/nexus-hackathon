@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 import uuid
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 _HERE = Path(__file__).resolve().parent
+MAX_BODY_BYTES = 2 * 1024 * 1024
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
@@ -117,12 +119,21 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
 
+        def _cors_origin(self) -> str | None:
+            origin = self.headers.get("Origin")
+            if not origin:
+                return None
+            return origin
+
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")
+            origin = self._cors_origin()
+            if origin is not None:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
             self.end_headers()
@@ -132,6 +143,8 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0:
                 return {}
+            if length > MAX_BODY_BYTES:
+                raise ValueError(f"Request body exceeds {MAX_BODY_BYTES} bytes.")
             raw = self.rfile.read(length).decode("utf-8")
             data = json.loads(raw)
             if not isinstance(data, dict):
@@ -730,7 +743,11 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             except (KeyError, ValueError) as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
-                self._send_json(500, {"error": str(exc)})
+                if path == "/api/formalize":
+                    traceback.print_exc()
+                    self._send_json(500, {"error": "formalize_failed"})
+                else:
+                    self._send_json(500, {"error": str(exc)})
 
     return TranslatorHandler
 

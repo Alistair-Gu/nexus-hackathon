@@ -56,11 +56,15 @@ partial def walkTree (ci? : Option ContextInfo) (tree : InfoTree)
   | .hole _ =>
       pure acc
 
-/-- Collect all axioms (including `sorryAx`) transitively used by `declName`. -/
-partial def getAxiomsFor (env : Environment) (declName : Name) : (Array String × Bool) :=
-  let rec go (pending : List Name) (visited : NameSet) (axioms : NameSet) : NameSet :=
+/-- Standard logical axioms that are not useful as retrieval dependencies. -/
+def isStandardAxiom (name : Name) : Bool :=
+  name == ``propext || name == ``Classical.choice || name == ``Quot.sound || name == ``sorryAx
+
+/-- Constants reachable from a declaration's type and value, plus the axioms among them. -/
+partial def collectDependencies (env : Environment) (declName : Name) : (Array String × Array String × Bool) :=
+  let rec go (pending : List Name) (visited : NameSet) (axioms : NameSet) : (NameSet × NameSet) :=
     match pending with
-    | [] => axioms
+    | [] => (visited, axioms)
     | n :: rest =>
         if visited.contains n then
           go rest visited axioms
@@ -69,19 +73,19 @@ partial def getAxiomsFor (env : Environment) (declName : Name) : (Array String �
           match env.find? n with
           | none => go rest visited' axioms
           | some cinfo =>
-              match cinfo with
-              | .axiomInfo _ =>
-                  go rest visited' (axioms.insert n)
-              | _ =>
-                  let deps :=
-                    cinfo.type.getUsedConstants ++
-                    (match cinfo.value? with
-                     | some v => v.getUsedConstants
-                     | none   => #[])
-                  go (deps.toList ++ rest) visited' axioms
-  let found := go [declName] {} {}
-  let arr := found.toArray
-  (arr.map Name.toString, found.contains ``sorryAx)
+              let axioms' := match cinfo with
+                | .axiomInfo _ => axioms.insert n
+                | _ => axioms
+              let deps :=
+                cinfo.type.getUsedConstants ++
+                (match cinfo.value? with
+                 | some v => v.getUsedConstants
+                 | none   => #[])
+              go (deps.toList ++ rest) visited' axioms'
+  let (visited, axioms) := go [declName] {} {}
+  let depNames := visited.toArray.filter fun n => n != declName && !isStandardAxiom n
+  let axNames := axioms.toArray
+  (depNames.map Name.toString, axNames.map Name.toString, axioms.contains ``sorryAx)
 
 /-- Map Lean BinderInfo to a stable JSON string label. -/
 def binderInfoLabel : BinderInfo → String
@@ -96,7 +100,7 @@ def extractTheorems (env : Environment) : IO (Array Json) := do
   for (name, cinfo) in env.constants.map₂.toList do
     match cinfo with
     | .thmInfo ti =>
-        let (axioms, hasSorry) := getAxiomsFor env name
+        let (deps, axioms, hasSorry) := collectDependencies env name
         let ctx : Core.Context := { fileName := "<extract>", fileMap := default }
         let res ← ((do
           let fmt ← Meta.ppExpr ti.type
@@ -130,12 +134,13 @@ def extractTheorems (env : Environment) : IO (Array Json) := do
           | .error err =>
               pure (s!"<pp error: {← err.toMessageData.toString}>", #[], "", [])
         let fields : List (String × Json) := [
-          ("name",        Json.str name.toString),
-          ("type",        Json.str tyStr),
-          ("hypotheses",  Json.arr hypsArr),
-          ("conclusion",  Json.str conclStr),
-          ("axioms_used", Json.arr (axioms.map Json.str)),
-          ("has_sorry",   Json.bool hasSorry)
+          ("name",         Json.str name.toString),
+          ("type",         Json.str tyStr),
+          ("hypotheses",   Json.arr hypsArr),
+          ("conclusion",   Json.str conclStr),
+          ("dependencies", Json.arr (deps.map Json.str)),
+          ("axioms_used",  Json.arr (axioms.map Json.str)),
+          ("has_sorry",    Json.bool hasSorry)
         ] ++ spanField
         out := out.push (Json.mkObj fields)
     | _ => pure ()
