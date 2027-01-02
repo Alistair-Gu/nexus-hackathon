@@ -224,6 +224,8 @@ class EnvResolver:
         kind_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         with self._lock:
+            if self.count() == 0:
+                return []
             return self._search(query, limit, kind_filter)
 
     def _search(

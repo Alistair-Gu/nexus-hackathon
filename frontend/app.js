@@ -581,13 +581,28 @@ theorem double_zero (n : Nat) :
 
   const API_BASE = window.location.port === "8765" ? "" : "http://127.0.0.1:8765";
 
-  async function apiRequest(path, { method = "GET", body } = {}) {
+  async function apiRequest(path, { method = "GET", body, timeoutMs = 90000 } = {}) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     const options = { method, headers: { Accept: "application/json" } };
+    options.signal = controller.signal;
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(`${API_BASE}${path}`, options);
+    let response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, options);
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        const timeoutError = new Error("Request timed out after 90 seconds.");
+        timeoutError.code = "timeout";
+        throw timeoutError;
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
     let result;
     try {
       result = await response.json();
@@ -868,10 +883,18 @@ theorem double_zero (n : Nat) :
     refinementSequence += 1;
     currentExtractionResult = null;
     const requestedMode = proofMode;
-    $("#pipelineStatus").textContent = "Validating and extracting Lean source";
-    $("#diagnosticStatus").textContent = "Checking with Lean";
+    let extractStage = "Reading extraction cache";
+    $("#pipelineStatus").textContent = "Reading extraction cache";
+    $("#diagnosticStatus").textContent = "Reading extraction cache";
     $("#diagnosticStatus").className = "";
     $("#translateButton").disabled = true;
+    $("#translateButton").textContent = "Reading extraction cache…";
+    const extractStageTimer = window.setTimeout(() => {
+      extractStage = "Running Lean extraction";
+      $("#pipelineStatus").textContent = "Running Lean extraction";
+      $("#diagnosticStatus").textContent = "Running Lean extraction";
+      $("#translateButton").textContent = "Running Lean extraction…";
+    }, 350);
     try {
       const projectDir = $("#leanProjectDir")?.value.trim() || "";
       const body = projectDir
@@ -879,8 +902,10 @@ theorem double_zero (n : Nat) :
         : { source, mode: requestedMode };
       const result = await apiRequest("/api/translate", {
         method: "POST",
-        body
+        body,
+        timeoutMs: 90000
       });
+      window.clearTimeout(extractStageTimer);
       if (!result.refined?.theorems?.length) {
         const diagnostic = result.ir?.diagnostics?.find((item) => item.severity === "error");
         throw new Error(
@@ -893,6 +918,18 @@ theorem double_zero (n : Nat) :
       if (proofMode !== requestedMode) await refineCurrentProof();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Backend translation failed.";
+      window.clearTimeout(extractStageTimer);
+      if (error?.code === "timeout") {
+        const timeoutMessage = `${extractStage} did not finish within 90 seconds.`;
+        $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>!</span><strong>Translation timed out</strong><small>${escapeHtml(timeoutMessage)}</small></div>`;
+        $("#pipelineStatus").textContent = timeoutMessage;
+        $("#diagnosticStatus").textContent = timeoutMessage;
+        $("#diagnosticStatus").className = "warning-label";
+        showToast(timeoutMessage);
+        $("#translateButton").disabled = false;
+        $("#translateButton").textContent = "Extract proof →";
+        return;
+      }
       $("#justificationOutput").innerHTML = `<div class="clarification-empty"><span>!</span><strong>Translation unavailable</strong><small>${escapeHtml(message)}</small></div>`;
       $("#pipelineStatus").textContent = message;
       $("#diagnosticStatus").textContent = "⚠ validation unavailable";
@@ -900,6 +937,9 @@ theorem double_zero (n : Nat) :
       showToast(message);
     } finally {
       $("#translateButton").disabled = false;
+      if (!$("#translateButton").textContent.includes("timed out")) {
+        $("#translateButton").textContent = "Extract proof →";
+      }
     }
   }
 
@@ -1129,13 +1169,33 @@ theorem double_zero (n : Nat) :
     }
 
     $("#formalizeButton").disabled = true;
-    setStatus("Generating a Lean proof and checking for missing details…", "");
-    footerStatus.textContent = "Proof synthesis in progress · not yet verified";
+    let formalizeStage = Object.keys(clarifications).length
+      ? "Checking the header"
+      : "Parsing the statement";
+    setStatus(formalizeStage === "Checking the header"
+      ? "Checking the header…"
+      : "Parsing the statement…", "");
+    footerStatus.textContent = formalizeStage === "Checking the header"
+      ? "Checking the header · not yet verified"
+      : "Parsing the statement · not yet verified";
+    $("#formalizeButton").textContent = formalizeStage === "Checking the header"
+      ? "Checking the header…"
+      : "Parsing…";
+    const formalizeStageTimer = window.setTimeout(() => {
+      if (formalizeStage !== "Synthesizing") {
+        formalizeStage = "Synthesizing";
+        setStatus("Synthesizing Lean proof…", "");
+        footerStatus.textContent = "Synthesizing Lean proof · not yet verified";
+        $("#formalizeButton").textContent = "Synthesizing…";
+      }
+    }, 700);
     try {
       const result = await apiRequest("/api/formalize", {
         method: "POST",
-        body: { statement: text, clarifications, ...(formalizeSessionId ? { session_id: formalizeSessionId } : {}) }
+        body: { statement: text, clarifications, ...(formalizeSessionId ? { session_id: formalizeSessionId } : {}) },
+        timeoutMs: 90000
       });
+      window.clearTimeout(formalizeStageTimer);
       formalizeSessionId = result.session_id || formalizeSessionId;
       const gaps = Array.isArray(result.gaps) ? result.gaps : [];
       const assumptions = Array.isArray(result.assumptions) ? result.assumptions : [];
@@ -1312,6 +1372,16 @@ theorem double_zero (n : Nat) :
       copyButton.disabled = !result.lean_source;
     } catch (error) {
       const message = error instanceof Error ? translateText(error.message) : "Backend request failed.";
+      window.clearTimeout(formalizeStageTimer);
+      if (error?.code === "timeout") {
+        const timeoutMessage = `${formalizeStage} did not finish within 90 seconds.`;
+        setStatus(timeoutMessage, "warning-label");
+        footerStatus.textContent = "Formalization timed out";
+        showToast(timeoutMessage);
+        $("#formalizeButton").disabled = false;
+        $("#formalizeButton").textContent = "Generate Lean";
+        return;
+      }
       setStatus(message, "warning-label");
       footerStatus.textContent = "Proof not yet synthesized";
       showToast(message);
@@ -1339,6 +1409,7 @@ theorem double_zero (n : Nat) :
       }
     } finally {
       $("#formalizeButton").disabled = false;
+      $("#formalizeButton").textContent = "Generate Lean";
     }
   }
 

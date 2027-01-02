@@ -7,6 +7,7 @@ endpoints with CORS headers and `sync_version` optimistic concurrency (`409 Conf
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ from lean_runner import (  # noqa: E402
     lake_project_has_mathlib,
     uses_mathlib,
 )
+from lean_repl import LeanLspBackend  # noqa: E402
 from refiner import refine_proof  # noqa: E402
 from repair_loop import run_synthesis_and_repair  # noqa: E402
 from skeleton_synthesizer import SynthesisBlockedError, synthesize_skeleton, verify_skeleton  # noqa: E402
@@ -92,12 +94,20 @@ class AppContext:
         default_llm_backend: str = "auto",
         lean_backend: LeanBackend | None = None,
         default_project_dir: Path | None = None,
+        cold_lean: bool = False,
+        extract_cache_enabled: bool = True,
+        no_extract_cache: bool = False,
     ) -> None:
         self.out_root = Path(out_root)
         self.style_path = Path(style_path)
         self.env_resolver = EnvResolver(db_path=env_index_path) if env_index_path else None
         self.default_llm_backend = default_llm_backend
-        self.lean_backend = lean_backend or ColdLeanBackend()
+        self.lean_backend = lean_backend or (
+            ColdLeanBackend()
+            if cold_lean
+            else LeanLspBackend(project_dir=default_project_dir)
+        )
+        self.extract_cache_enabled = extract_cache_enabled and not no_extract_cache
         self.default_project_dir = (
             Path(default_project_dir).expanduser().resolve()
             if default_project_dir is not None
@@ -109,6 +119,24 @@ class AppContext:
 
     def workspace_file(self, workspace_id: str) -> Path:
         return self.out_root / "sync" / f"{workspace_id}.json"
+
+    def extract_cache_file(
+        self,
+        extractor_bin: Path,
+        project_dir: Path | None,
+        file_text: str,
+    ) -> Path:
+        payload = json.dumps(
+            {
+                "extractor": str(extractor_bin.expanduser().resolve()),
+                "project": str(project_dir.expanduser().resolve()) if project_dir is not None else "",
+                "text": file_text,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+        digest = hashlib.sha256(payload).hexdigest()
+        return self.out_root / "cache" / "extract" / f"{digest}.json"
 
     def load_style(self) -> StyleProfile:
         return load_profile(self.style_path, create_if_missing=True)
@@ -315,6 +343,17 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         source_text=text,
                         explicit_project_dir=explicit_pdir,
                     )
+                    cache_file = ctx.extract_cache_file(ebin, pdir, text) if ctx.extract_cache_enabled else None
+                    if cache_file is not None:
+                        try:
+                            cached_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                            if isinstance(cached_payload, dict):
+                                self._send_json(200, cached_payload)
+                                if temp_path is not None:
+                                    temp_path.unlink(missing_ok=True)
+                                return
+                        except (OSError, json.JSONDecodeError):
+                            pass
                     extract_timeout = 180 if (pdir is not None or uses_mathlib(text)) else 30
                     try:
                         if os.name == "nt":
@@ -382,17 +421,23 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     structured, md, report, used_fallback = refine_proof(
                         lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
                     )
-                    self._send_json(
-                        200,
-                        {
-                            "ir": ir_dict,
-                            "lowered": lowered_dict,
-                            "refined": structured,
-                            "markdown": md,
-                            "used_fallback": used_fallback,
-                            "validation": asdict(report),
-                        },
-                    )
+                    payload = {
+                        "ir": ir_dict,
+                        "lowered": lowered_dict,
+                        "refined": structured,
+                        "markdown": md,
+                        "used_fallback": used_fallback,
+                        "validation": asdict(report),
+                    }
+                    if cache_file is not None:
+                        try:
+                            cache_file.parent.mkdir(parents=True, exist_ok=True)
+                            temporary = cache_file.with_suffix(".tmp")
+                            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                            temporary.replace(cache_file)
+                        except OSError:
+                            pass
+                    self._send_json(200, payload)
                     if temp_path is not None:
                         temp_path.unlink(missing_ok=True)
                     return
@@ -409,6 +454,10 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             self._send_json(404, {"error": f"Session `{session_id}` not found."})
                             return
                         session = ClarificationSession.load(sfile)
+                        had_header_gap = any(
+                            gap.category == "header_change_request" and gap.status == "open"
+                            for gap in session.gaps
+                        )
                         answers = body.get("clarifications") or {}
                         for gid, answer in answers.items():
                             apply_answer(session, str(gid), answer, env_resolver=ctx.env_resolver)
@@ -430,16 +479,19 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             else ctx.default_project_dir
                         )
                         synthesize_skeleton(session)
-                        proof_path = ctx.out_root / "formalize" / f"{session.session_id}.proof.lean"
-                        outcome = run_synthesis_and_repair(
-                            session,
-                            lean_backend=ctx.lean_backend,
-                            env_resolver=ctx.env_resolver,
-                            llm_backend=str(body.get("backend", ctx.default_llm_backend)),
-                            model=body.get("model"),
-                            project_dir=req_project_dir,
-                            out_path=proof_path,
-                        )
+                        _verify_skeleton_header(session, ctx.lean_backend, project_dir=req_project_dir)
+                        if not session.blocking_open_gaps():
+                            proof_path = ctx.out_root / "formalize" / f"{session.session_id}.proof.lean"
+                            outcome = run_synthesis_and_repair(
+                                session,
+                                lean_backend=ctx.lean_backend,
+                                env_resolver=ctx.env_resolver,
+                                llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                                model=body.get("model"),
+                                project_dir=req_project_dir,
+                                out_path=proof_path,
+                                skip_verify=bool(session_id and had_header_gap),
+                            )
                     open_gaps = [gap for gap in session.gaps if gap.status == "open"]
                     session.save(ctx.session_file(session.session_id))
 
@@ -469,7 +521,11 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             gap.category == "header_change_request"
                             for gap in open_gaps
                         )
-                        lean_source = session.proof_code if header_repair_required else ""
+                        lean_source = (
+                            session.skeleton_code
+                            if header_repair_required
+                            else session.proof_code
+                        )
                         last_verification = session.last_verification or {}
                         validation = {
                             "passed": False,
@@ -789,6 +845,8 @@ def main() -> int:
         default=None,
         help="Default Lake/Mathlib project directory for verifying and extracting imports.",
     )
+    parser.add_argument("--cold-lean", action="store_true", help="Use a one-off Lean process for every verification.")
+    parser.add_argument("--no-extract-cache", action="store_true", help="Disable cached native Lean extraction results.")
     parser.add_argument("--backend", choices=("auto", "gemini", "openai", "none"), default="auto")
     args = parser.parse_args()
 
@@ -798,6 +856,8 @@ def main() -> int:
         env_index_path=args.env_index,
         default_llm_backend=args.backend,
         default_project_dir=args.project_dir,
+        cold_lean=args.cold_lean,
+        no_extract_cache=args.no_extract_cache,
     )
     server = create_server(args.host, args.port, ctx)
     print(f"Listening on http://{args.host}:{args.port} (stdlib ThreadingHTTPServer)")
@@ -807,6 +867,8 @@ def main() -> int:
         pass
     finally:
         server.server_close()
+        if hasattr(ctx.lean_backend, "close"):
+            ctx.lean_backend.close()
         if ctx.env_resolver is not None:
             ctx.env_resolver.close()
     return 0

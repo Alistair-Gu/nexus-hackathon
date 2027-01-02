@@ -149,10 +149,14 @@ def run_synthesis_and_repair(
     model: str | None = None,
     project_dir: Path | None = None,
     out_path: Path | None = None,
-    max_mechanical_retries: int = 3,
+    max_mechanical_retries: int | None = None,
+    max_lean_retries: int = 3,
+    max_model_retries: int = 1,
     skip_verify: bool = False,
 ) -> dict[str, Any]:
     """Synthesize proof bodies, enforce anti-cheat invariants, and run bounded repair."""
+    if max_mechanical_retries is not None:
+        max_lean_retries = max_mechanical_retries
     if not session.draft_ir.theorems:
         session.state = "FAILED"
         session.error_message = "DraftIR contains no theorems."
@@ -169,7 +173,10 @@ def run_synthesis_and_repair(
             model=model,
         )
 
-    retries_left = max_mechanical_retries
+    retries_left = max_lean_retries
+    lean_attempts = 0
+    model_retries_used = 0
+    last_failure_signature: tuple[str, ...] | None = None
     filename = out_path.name if out_path is not None else f"{session.session_id}.proof.lean"
 
     while True:
@@ -192,7 +199,7 @@ def run_synthesis_and_repair(
                 session.state = "FAILED"
                 session.error_message = msg
             session.repair_attempts.append(
-                {"attempt": max_mechanical_retries - retries_left, "status": "guardrail_violation", "errors": guardrail_errors}
+                {"attempt": lean_attempts, "status": "guardrail_violation", "errors": guardrail_errors}
             )
             return {"completed": False, "reason": "guardrail_violation", "errors": guardrail_errors}
 
@@ -201,6 +208,7 @@ def run_synthesis_and_repair(
             return {"completed": True, "skipped_verify": True, "code": code}
 
         session.state = "BODY_VERIFICATION"
+        lean_attempts += 1
         ver: VerificationResult = lean_backend.verify_code(
             code,
             filename=filename,
@@ -227,6 +235,37 @@ def run_synthesis_and_repair(
                 return {"completed": False, "reason": "unapproved_sorry", "errors": [msg]}
             session.state = "COMPLETE"
             return {"completed": True, "has_sorry": ver.has_sorry, "code": code}
+
+        failure_signature = tuple(
+            sorted(f"{d.line}:{d.col}:{d.message}" for d in ver.diagnostics)
+        )
+        if failure_signature and failure_signature == last_failure_signature:
+            session.repair_attempts.append(
+                {
+                    "attempt": lean_attempts,
+                    "status": "identical_failure_stopped",
+                    "diagnostics": list(failure_signature),
+                }
+            )
+            return {
+                "completed": False,
+                "reason": "identical_failure",
+                "diagnostics": list(failure_signature),
+            }
+        last_failure_signature = failure_signature
+
+        if lean_attempts >= max_lean_retries:
+            session.repair_attempts.append(
+                {"attempt": lean_attempts, "status": "lean_budget_exhausted"}
+            )
+            return {
+                "completed": False,
+                "reason": "lean_retry_limit",
+                "diagnostics": [
+                    {"severity": d.severity, "line": d.line, "col": d.col, "message": d.message}
+                    for d in ver.diagnostics
+                ],
+            }
 
         max_header_end = max((rng[1] for rng in header_ranges.values()), default=0)
         triage = triage_diagnostics(
@@ -265,7 +304,7 @@ def run_synthesis_and_repair(
                     )
             session.repair_attempts.append(
                 {
-                    "attempt": max_mechanical_retries - retries_left,
+                    "attempt": lean_attempts,
                     "status": "escalated",
                     "items": [
                         {"classification": i.classification, "reason_code": i.reason_code, "message": i.diagnostic.message}
@@ -284,7 +323,7 @@ def run_synthesis_and_repair(
         )
         session.repair_attempts.append(
             {
-                "attempt": max_mechanical_retries - retries_left,
+                "attempt": lean_attempts,
                 "status": "mechanical_retry",
                 "feedback": feedback,
             }
@@ -307,6 +346,9 @@ def run_synthesis_and_repair(
                     category="unjustified_step",
                 )
                 return {"completed": False, "reason": "offline_repair_stopped"}
+            if model_retries_used >= max_model_retries:
+                return {"completed": False, "reason": "model_retry_limit"}
+            model_retries_used += 1
             for thm in session.draft_ir.theorems:
                 bodies[thm.id] = synthesize_theorem_body(
                     thm,

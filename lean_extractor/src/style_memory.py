@@ -76,12 +76,14 @@ def default_profile() -> StyleProfile:
 
 
 def resolve_profile_path(path: Path) -> Path:
-    """Resolve `path` and require it to stay inside the repository `output/` directory."""
+    """Resolve `path` and keep repository-relative paths inside `output/`; explicit absolute paths are caller-configured."""
     root = PROFILE_ROOT.resolve()
     candidate = path.expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
     resolved = candidate.resolve()
+    if path.expanduser().is_absolute():
+        return resolved
     if resolved != root and root not in resolved.parents:
         raise ValueError(
             f"Style profile path must stay inside `{root}`."

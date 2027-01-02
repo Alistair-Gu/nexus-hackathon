@@ -169,6 +169,8 @@ def main() -> int:
         help="Root directory for sessions/ and formalize/ outputs (default: output).",
     )
     parser.add_argument("--max-repairs", type=int, default=3, help="Max mechanical repair attempts (Phase 3).")
+    parser.add_argument("--max-lean-retries", type=int, default=3, help="Max Lean verification attempts (Phase 3).")
+    parser.add_argument("--max-model-retries", type=int, default=1, help="Max model repair calls (Phase 3).")
     args = parser.parse_args()
 
     include_body_gaps = bool(args.full)
@@ -306,7 +308,8 @@ def main() -> int:
             model=args.model,
             project_dir=args.project_dir,
             out_path=proof_path,
-            max_mechanical_retries=args.max_repairs,
+            max_lean_retries=args.max_lean_retries,
+            max_model_retries=args.max_model_retries,
             skip_verify=args.skip_verify,
         )
         session.save(sess_file)

@@ -18,6 +18,8 @@ def _gather_relevant_lemmas(
 ) -> list[dict[str, Any]]:
     if env_resolver is None:
         return []
+    if hasattr(env_resolver, "count") and env_resolver.count() == 0:
+        return []
     queries: list[str] = [thm.goal_expr_lean or thm.goal_expr_raw]
     for d in thm.definitions_referenced:
         queries.append(d.resolved_lean_name or d.phrase)
