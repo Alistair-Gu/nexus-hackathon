@@ -185,6 +185,8 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             origin = self._cors_origin()
             if origin is not None:
                 self.send_header("Access-Control-Allow-Origin", origin)

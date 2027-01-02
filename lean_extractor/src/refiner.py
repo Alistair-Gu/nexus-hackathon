@@ -21,7 +21,7 @@ from llm_client import (  # noqa: E402
     choose_backend as _choose_backend,
     parse_llm_json as _parse_llm_json,
 )
-from lowerer import lower_proof_ir, render_markdown  # noqa: E402
+from lowerer import lower_proof_ir  # noqa: E402
 from style_memory import (  # noqa: E402
     DEFAULT_PROFILE_PATH,
     StyleProfile,

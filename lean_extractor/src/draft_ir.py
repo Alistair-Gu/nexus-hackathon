@@ -28,6 +28,7 @@ SESSION_STATES = (
 )
 
 GAP_CATEGORIES = (
+    "goal_translation",
     "missing_type",
     "implicit_hypothesis",
     "ambiguous_definition",
@@ -44,6 +45,7 @@ RESOLUTION_KINDS = (
     "add_axiom",
     "supply_lemma",
     "skip_deferred",
+    "replace_header",
 )
 
 
