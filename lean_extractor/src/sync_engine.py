@@ -17,7 +17,7 @@ from draft_ir import (
     utc_now_iso,
 )
 from gap_detector import can_synthesize, detect_gaps
-from human_parser import parse_human_proof
+from human_parser import normalize_math_text, parse_human_proof
 from lean_runner import LeanBackend
 from skeleton_synthesizer import build_theorem_header
 from style_memory import StyleProfile, default_profile
@@ -778,8 +778,58 @@ def rollback_workspace(ws: SyncWorkspace, target_sync_version: int) -> SyncWorks
     return ws
 
 
+def _top_level_header_conclusion(header: str) -> tuple[str, list[tuple[str, str]]]:
+    """Extract a theorem conclusion and proposition-like named binders."""
+    depth = 0
+    colons: list[int] = []
+    for index, char in enumerate(header):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}" and depth:
+            depth -= 1
+        elif char == ":" and depth == 0:
+            colons.append(index)
+    if not colons:
+        return "", []
+
+    conclusion = header[colons[-1] + 1 :].strip()
+    binders: list[tuple[str, str]] = []
+    prop_names: set[str] = set()
+    binder_re = re.compile(r"[\(\{\[]\s*([A-Za-z_][A-Za-z0-9_']*)\s*:\s*([^()\[\]{}]+)[)\]}]")
+    for match in binder_re.finditer(header[: colons[-1]]):
+        if match.group(2).strip() == "Prop":
+            prop_names.add(match.group(1))
+    proposition_re = re.compile(r"(?:=|≠|≤|≥|<|>|∧|∨|→|↔|¬|\bTrue\b|\bFalse\b)")
+    for match in binder_re.finditer(header[: colons[-1]]):
+        name, type_expr = match.group(1), match.group(2).strip()
+        named_hypothesis = re.fullmatch(
+            r"h(?:\d+|_[A-Za-z0-9_']+|[A-Z][A-Za-z0-9_']*|p|q|r|s|t|x|y|z)?",
+            name,
+        ) is not None
+        if (
+            type_expr != "Prop"
+            and (
+                named_hypothesis
+                or type_expr in prop_names
+                or proposition_re.search(type_expr)
+            )
+        ):
+            binders.append((name, type_expr))
+    return conclusion, binders
+
+
+def _human_text_contains_expression(human_text: str, expression: str) -> bool:
+    human = re.sub(r"[\s`$]", "", normalize_math_text(human_text)).lower()
+    expected = re.sub(r"[\s`$]", "", normalize_math_text(expression)).lower()
+    if not expected:
+        return True
+    if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_']*", expected):
+        return re.search(rf"\b{re.escape(expected)}\b", normalize_math_text(human_text), re.IGNORECASE) is not None
+    return expected in human
+
+
 def roundtrip_check(ws: SyncWorkspace) -> dict[str, Any]:
-    """Audit linked consistency: missing theorems, sorry drift, and custom-axiom disclosure."""
+    """Audit linked theorem statements, hypotheses, and sorry/axiom disclosure."""
     lean_map = {b.name: b for b in split_lean_theorems(ws.lean_text)}
     human_map = {b.name: b for b in split_human_theorems(ws.human_text)}
     issues: list[dict[str, str]] = []
@@ -789,6 +839,27 @@ def roundtrip_check(ws: SyncWorkspace) -> dict[str, Any]:
         if hb is None:
             issues.append({"code": "missing_human_block", "theorem": name, "message": f"Lean theorem `{name}` has no linked Human block."})
             continue
+        conclusion, hypotheses = _top_level_header_conclusion(lb.header_text)
+        if conclusion and not _human_text_contains_expression(hb.text, conclusion):
+            issues.append(
+                {
+                    "code": "conclusion_not_disclosed",
+                    "theorem": name,
+                    "message": f"Human block for `{name}` does not explicitly preserve Lean conclusion `{conclusion}`.",
+                }
+            )
+        for hyp_name, hyp_type in hypotheses:
+            if not _human_text_contains_expression(hb.text, hyp_type):
+                issues.append(
+                    {
+                        "code": "hypothesis_not_disclosed",
+                        "theorem": name,
+                        "message": (
+                            f"Human block for `{name}` does not explicitly preserve Lean hypothesis "
+                            f"`{hyp_name} : {hyp_type}`."
+                        ),
+                    }
+                )
         if has_semantic_sorry(lb.text) and not re.search(r"\b(sorry|admit|open obligation|incomplete)\b", hb.text, re.IGNORECASE):
             issues.append({"code": "undisclosed_sorry", "theorem": name, "message": f"Lean theorem `{name}` contains `sorry`/`admit` undisclosed in Human text."})
         for ax in extract_axiom_deps_heuristic(lb.text, ws.lean_text):

@@ -6,7 +6,9 @@
 ├── FRONTEND_HANDOFF.md               # HTTP API contracts and UI integration guide
 ├── lean_proof_translator_outline.md  # High-level design outline
 ├── requirements.txt                  # Runtime/toolchain notes; no pip dependencies
+├── .github/workflows/tests.yml       # Python benchmarks/tests and Lean build CI
 ├── benchmarks/                       # Phase 2, 3, and 4 JSONL benchmark cases
+│   ├── run_benchmarks.py             # JSONL benchmark and regression-test runner
 │   ├── phase2_gap_suite/
 │   ├── phase3_synthesis_suite/
 │   └── phase4_sync_suite/
@@ -14,6 +16,7 @@
 │   ├── index.html                    # Workbench and sync workspace markup
 │   ├── app.js                        # UI state and calls to the local API
 │   ├── styles.css                    # Layout and visual styles
+│   ├── favicon.svg                    # Browser tab icon
 │   ├── server.py                     # Alternate local API server
 │   └── test_server.py                # Frontend server tests
 ├── lean_extractor/                   # Lean extractor and Python translation backend
@@ -22,7 +25,6 @@
 │   ├── lakefile.lean                 # Lean build configuration
 │   ├── lean-toolchain                # Pinned Lean version
 │   ├── examples/                     # Lean input examples
-│   ├── output/style/                 # Extractor style profile data
 │   └── src/
 │       ├── server.py                 # Local HTTP API for the browser workbench
 │       ├── cli.py, lean_runner.py    # Lean-to-human extraction entry points
@@ -37,12 +39,10 @@
 │       ├── formalize_cli.py, sync_cli.py
 │       │                              # Command-line workflows
 │       └── remaining modules         # LLM client, Lean LSP, style, and error handling
-├── output/                           # Tracked example/session and runtime outputs
-│   ├── formalize/
-│   ├── sessions/
-│   ├── style/
-│   └── sync/
+├── output/                           # Tracked style profile; other files are ignored runtime data
+│   └── style/profile.json            # Canonical editable style profile
 └── tests/                            # Backend regression and API tests
+    ├── test_mathlib_support.py
     ├── test_phase2_3.py
     └── test_phase4.py
 ```

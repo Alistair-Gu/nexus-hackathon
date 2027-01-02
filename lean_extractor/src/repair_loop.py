@@ -17,72 +17,41 @@ SORRY_TOKEN_RE = re.compile(r"\b(sorry|admit)\b")
 AXIOM_DECL_RE = re.compile(r"^\s*axiom\s+([a-zA-Z_][a-zA-Z0-9_']*)\b", re.MULTILINE)
 
 
-def _top_level_header_followed_by_assign(code: str, header: str) -> bool:
-    """True when `header` occurs outside nested delimiters and is followed by `:=`."""
-    pairs = {"(": ")", "{": "}", "[": "]"}
-    closers = set(pairs.values())
-    stack: list[str] = []
-    in_string = False
-    escaped = False
-    index = 0
-    while index < len(code):
-        char = code[index]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
-        if char == "-" and index + 1 < len(code) and code[index + 1] == "-":
-            newline = code.find("\n", index)
-            index = len(code) if newline < 0 else newline + 1
-            continue
-        if char == "/" and index + 1 < len(code) and code[index + 1] == "-":
-            close = code.find("-/", index + 2)
-            index = len(code) if close < 0 else close + 2
-            continue
-        if char == '"':
-            in_string = True
-            index += 1
-            continue
-        if char in pairs:
-            stack.append(pairs[char])
-            index += 1
-            continue
-        if char in closers:
-            if stack and stack[-1] == char:
-                stack.pop()
-            index += 1
-            continue
-        if not stack and code.startswith(header, index):
-            tail = code[index + len(header):].lstrip()
-            if tail.startswith(":="):
-                return True
-        index += 1
-    return False
-
-
 def check_header_lock_invariant(
     code: str,
     header_locks: dict[str, HeaderLock],
+    header_ranges: dict[str, tuple[int, int]] | None = None,
+    filename: str = "<generated>",
 ) -> list[str]:
-    """Require each locked header to introduce its declaration, not merely appear as text.
-
-    A substring match lets a candidate keep the original header and wrap it with
-    extra binders. The locked text must occur outside nested delimiters and be
-    followed by `:=`.
-    """
+    """Require each locked declaration's complete header region to match exactly."""
     violations: list[str] = []
-    normalized_code = " ".join(code.split())
+    lines = code.splitlines()
     for thm_id, lock in header_locks.items():
-        expected = " ".join(lock.header_code.split())
-        if not expected or not _top_level_header_followed_by_assign(normalized_code, expected):
+        line_range = (header_ranges or {}).get(thm_id)
+        if line_range is None:
+            start = next(
+                (
+                    idx
+                    for idx, line in enumerate(lines, start=1)
+                    if re.match(
+                        rf"^\s*(?:theorem|lemma)\s+{re.escape(lock.name)}\b",
+                        line,
+                    )
+                ),
+                None,
+            )
+            line_range = (start, start) if start is not None else None
+        start_line = line_range[0] if line_range is not None else 1
+        actual = (
+            "\n".join(lines[line_range[0] - 1 : line_range[1]])
+            if line_range is not None and line_range[0] > 0 and line_range[1] <= len(lines)
+            else ""
+        )
+        expected = f"{lock.header_code} := by"
+        if not actual or actual != expected:
             violations.append(
-                f"Header-lock violation for `{thm_id}` ({lock.name}): "
-                f"expected `{lock.header_code}` to appear verbatim before `:=`."
+                f"{filename}:{start_line}: Header-lock violation for `{thm_id}` "
+                f"({lock.name}); expected the complete header `{lock.header_code} := by`."
             )
     return violations
 
@@ -183,7 +152,12 @@ def run_synthesis_and_repair(
         code, header_ranges = assemble_proof_file(session, bodies, out_path=out_path)
 
         # Anti-cheat invariants BEFORE even accepting verification output.
-        header_guardrail_errors = check_header_lock_invariant(code, session.header_locks)
+        header_guardrail_errors = check_header_lock_invariant(
+            code,
+            session.header_locks,
+            header_ranges=header_ranges,
+            filename=filename,
+        )
         placeholder_guardrail_errors = check_no_unapproved_placeholders(bodies, code, session)
         guardrail_errors = header_guardrail_errors + placeholder_guardrail_errors
         if guardrail_errors:

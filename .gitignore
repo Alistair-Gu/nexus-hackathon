@@ -2,4 +2,7 @@ __pycache__/
 *.py[cod]
 .lake/
 .DS_Store
-/output/
+/output/*
+!/output/style/
+/output/style/*
+!/output/style/profile.json

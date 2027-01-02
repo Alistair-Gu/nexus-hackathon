@@ -291,9 +291,15 @@ def parse_human_proof_offline(
 
     # 3. Goal clause extraction: take the expression after quantifier/hypothesis prefixes.
     goal_raw = stmt_clean_noperiod
-    # If there is an explicit `then ...`, use what follows as the conclusion.
+    prove_match = re.search(
+        r"(?:[;,]\s*)?\b(?:prove|show)\s+(?:that\s+)?(.+)$",
+        goal_raw,
+        re.IGNORECASE,
+    )
     then_match = re.search(r"\bthen\s+(.+)$", goal_raw, re.IGNORECASE)
-    if then_match:
+    if prove_match:
+        goal_raw = prove_match.group(1).strip()
+    elif then_match:
         goal_raw = then_match.group(1).strip()
     elif "," in goal_raw:
         # Handle "For all x, y, x + y = y + x" -> last clause containing a relation.
@@ -329,12 +335,21 @@ def parse_human_proof_offline(
         h_text = m.group(1).strip()
         if not h_text:
             continue
+        h_text = re.sub(
+            r"\s*(?::|∈)\s*(?:ℕ|ℤ|ℚ|ℝ|ℂ|Nat|Int|Rat|Bool|Prop|Type)\b",
+            "",
+            h_text,
+            flags=re.IGNORECASE,
+        ).strip()
+        lean_expr = None
+        if re.search(r"[=<>≤≥≠]", h_text):
+            lean_expr = h_text
         hypotheses.append(
             DraftHypothesis(
                 id=f"h_{idx}",
                 name=f"h{idx}",
                 raw_text=h_text,
-                lean_expr=h_text if re.search(r"[=<>≤≥≠]", h_text) else None,
+                lean_expr=lean_expr,
                 source="explicit_input",
                 span=_line_span_for(source_text, h_text),
             )
@@ -391,7 +406,9 @@ def parse_human_proof_offline(
         )
 
     # Populate `goal_expr_lean` only when the goal already looks like a clean formula.
-    goal_lean = goal_raw if re.search(r"[=<>≤≥≠]", goal_raw) else None
+    goal_lean = None
+    if re.search(r"[=<>≤≥≠]", goal_raw):
+        goal_lean = goal_raw
 
     thm = DraftTheorem(
         id="draft_thm_1",

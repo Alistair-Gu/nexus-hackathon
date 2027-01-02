@@ -43,10 +43,10 @@ from refiner import refine_proof  # noqa: E402
 from repair_loop import run_synthesis_and_repair  # noqa: E402
 from skeleton_synthesizer import SynthesisBlockedError, synthesize_skeleton, verify_skeleton  # noqa: E402
 from style_memory import (  # noqa: E402
-    DEFAULT_PROFILE_PATH,
     StyleProfile,
     apply_rule_override,
     load_profile,
+    resolve_profile_path,
     save_profile,
 )
 from sync_engine import (  # noqa: E402
@@ -89,7 +89,7 @@ class AppContext:
     def __init__(
         self,
         out_root: Path = Path("output"),
-        style_path: Path = DEFAULT_PROFILE_PATH,
+        style_path: Path | None = None,
         env_index_path: Path | None = None,
         default_llm_backend: str = "auto",
         lean_backend: LeanBackend | None = None,
@@ -98,8 +98,13 @@ class AppContext:
         extract_cache_enabled: bool = True,
         no_extract_cache: bool = False,
     ) -> None:
-        self.out_root = Path(out_root)
-        self.style_path = Path(style_path)
+        self.out_root = Path(out_root).expanduser().resolve()
+        configured_style_path = (
+            Path(style_path)
+            if style_path is not None
+            else self.out_root / "style" / "profile.json"
+        )
+        self.style_path = resolve_profile_path(configured_style_path, root=self.out_root)
         self.env_resolver = EnvResolver(db_path=env_index_path) if env_index_path else None
         self.default_llm_backend = default_llm_backend
         self.lean_backend = lean_backend or (
@@ -139,7 +144,11 @@ class AppContext:
         return self.out_root / "cache" / "extract" / f"{digest}.json"
 
     def load_style(self) -> StyleProfile:
-        return load_profile(self.style_path, create_if_missing=True)
+        return load_profile(
+            self.style_path,
+            create_if_missing=True,
+            root=self.out_root,
+        )
 
 
 def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
@@ -262,7 +271,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     profile.phrasing.update({str(k): str(v) for k, v in body["phrasing"].items()})
                 if isinstance(body.get("custom_notes"), list):
                     profile.custom_notes = [str(x) for x in body["custom_notes"]]
-                save_profile(profile, ctx.style_path)
+                save_profile(profile, ctx.style_path, root=ctx.out_root)
                 self._send_json(200, asdict(profile))
             except Exception as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -804,7 +813,7 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if action == "accept":
                         profile = ctx.load_style()
                         apply_rule_override(profile, f"{sug.rule_key}={sug.suggested_value}")
-                        save_profile(profile, ctx.style_path)
+                        save_profile(profile, ctx.style_path, root=ctx.out_root)
                         sug.status = "accepted"
                     else:
                         sug.status = "dismissed"
@@ -837,7 +846,7 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--out-root", type=Path, default=Path("output"))
-    parser.add_argument("--style", type=Path, default=DEFAULT_PROFILE_PATH)
+    parser.add_argument("--style", type=Path, default=None)
     parser.add_argument("--env-index", type=Path, default=None)
     parser.add_argument(
         "--project-dir",
