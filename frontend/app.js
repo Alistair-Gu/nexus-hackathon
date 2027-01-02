@@ -379,6 +379,9 @@
   };
 
   let currentLanguage = localStorage.getItem("proofflow_language") || "en";
+  const reverseTranslations = Object.fromEntries(
+    Object.entries(translations).map(([en, zh]) => [zh, en])
+  );
 
   function translateText(value) {
     if (typeof value !== "string") return value;
@@ -388,8 +391,7 @@
     if (currentLanguage === "zh") {
       return leading + (translations[trimmed] || trimmed) + trailing;
     }
-    const reverse = Object.fromEntries(Object.entries(translations).map(([en, zh]) => [zh, en]));
-    return leading + (reverse[trimmed] || trimmed) + trailing;
+    return leading + (reverseTranslations[trimmed] || trimmed) + trailing;
   }
 
   const textNodeOriginals = new WeakMap();
@@ -399,7 +401,11 @@
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach((node) => {
-      if (node.parentElement?.closest("script, style, code, pre")) return;
+      if (
+        node.parentElement?.closest(
+          "script, style, code, pre, textarea, #humanOutput, #syncHumanPreview, #syncHumanEditor, #syncLeanEditor, #leanInput, #humanProofInput, #formalizationStatus, #syncRoundtripReport"
+        )
+      ) return;
       const original = textNodeOriginals.get(node) || node.textContent;
       if (!textNodeOriginals.has(node)) textNodeOriginals.set(node, original);
       const trimmed = original.trim();
@@ -2232,27 +2238,34 @@ theorem double_zero (n : Nat) :
 
   async function loadBackendStyleProfile() {
     try {
-      const savedProfile = localStorage.getItem("proofflow_style_profile");
-      if (savedProfile) {
-        const localProfile = JSON.parse(savedProfile);
-        await apiRequest("/api/style", {
-          method: "PUT",
-          body: {
-              exposition_order: localProfile.expositionOrder || "match_lean",
-              layout: localProfile.layout || "flowing_paragraphs",
-              lemma_signposting: localProfile.signposting || "explicit",
-              custom_notes: String(localProfile.customNotes || "").split(/\r?\n/).map((note) => note.trim()).filter(Boolean)
-          }
-        });
-        return;
-      }
       const styleResponse = await apiRequest("/api/style");
       const profile = styleResponse.profile || styleResponse;
       $("#expositionOrder").value = profile.exposition_order || "match_lean";
       $("#layoutSelect").value = profile.layout || "flowing_paragraphs";
       $("#signpostingSelect").value = profile.lemma_signposting || "explicit";
       $("#customNotes").value = Array.isArray(profile.custom_notes) ? profile.custom_notes.join("\n") : "";
+      localStorage.setItem(
+        "proofflow_style_profile",
+        JSON.stringify({
+          expositionOrder: $("#expositionOrder").value,
+          layout: $("#layoutSelect").value,
+          signposting: $("#signpostingSelect").value,
+          customNotes: $("#customNotes").value,
+        })
+      );
     } catch (error) {
+      const savedProfile = localStorage.getItem("proofflow_style_profile");
+      if (savedProfile) {
+        try {
+          const localProfile = JSON.parse(savedProfile);
+          $("#expositionOrder").value = localProfile.expositionOrder || "match_lean";
+          $("#layoutSelect").value = localProfile.layout || "flowing_paragraphs";
+          $("#signpostingSelect").value = localProfile.signposting || "explicit";
+          $("#customNotes").value = String(localProfile.customNotes || "");
+        } catch {
+          // Ignore corrupted local cache and surface backend error below.
+        }
+      }
       const message = error instanceof Error ? translateText(error.message) : "Backend style profile could not be loaded.";
       const drawerNote = $("#styleDrawer .drawer-note");
       if (drawerNote) drawerNote.textContent = message;

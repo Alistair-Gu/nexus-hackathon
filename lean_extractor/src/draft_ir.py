@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -248,10 +249,14 @@ class ClarificationSession:
     def save(self, path: Path) -> Path:
         self.updated_at = utc_now_iso()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{id(self)}.tmp")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            tmp.replace(path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
         return path
 
     @classmethod

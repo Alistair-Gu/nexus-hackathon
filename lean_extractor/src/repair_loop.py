@@ -9,12 +9,16 @@ from typing import Any
 from clarification_engine import escalate_semantic_error
 from draft_ir import ClarificationSession, HeaderLock
 from error_triage import TriageSummary, triage_diagnostics
-from lean_runner import LeanBackend, VerificationResult
+from lean_runner import LeanBackend, VerificationResult, _strip_lean_comments
+from llm_client import choose_backend
 from proof_synthesizer import assemble_proof_file, synthesize_theorem_body
 
 
 SORRY_TOKEN_RE = re.compile(r"\b(sorry|admit)\b")
-AXIOM_DECL_RE = re.compile(r"^\s*axiom\s+([a-zA-Z_][a-zA-Z0-9_']*)\b", re.MULTILINE)
+AXIOM_DECL_RE = re.compile(
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|local|unsafe)\s+)*axiom\s+([a-zA-Z_][a-zA-Z0-9_']*)\b",
+    re.MULTILINE,
+)
 
 
 def _top_level_header_followed_by_assign(code: str, header: str) -> bool:
@@ -97,7 +101,7 @@ def check_no_unapproved_placeholders(
 
     approved_sorry_count = len(session.approved_sorry_steps)
     total_body_sorry = sum(
-        len(SORRY_TOKEN_RE.findall(body))
+        len(SORRY_TOKEN_RE.findall(_strip_lean_comments(body)))
         for body in bodies_by_thm_id.values()
     )
     if total_body_sorry > approved_sorry_count:
@@ -107,7 +111,7 @@ def check_no_unapproved_placeholders(
         )
 
     approved_axiom_names = {a.name for a in session.approved_axioms}
-    found_axioms = set(AXIOM_DECL_RE.findall(code))
+    found_axioms = set(AXIOM_DECL_RE.findall(_strip_lean_comments(code)))
     unapproved_axioms = sorted(found_axioms - approved_axiom_names)
     if unapproved_axioms:
         violations.append(
@@ -231,7 +235,7 @@ def run_synthesis_and_repair(
             # Final audit: if Lean reports sorryAx / 'declaration uses sorry' without user approval, reject.
             if ver.has_sorry and not session.approved_sorry_steps:
                 msg = "Lean reported `sorry` usage, but no steps were approved as `sorry` by the user."
-                escalate_semantic_error(session, msg, category="header_change_request")
+                escalate_semantic_error(session, msg, category="unjustified_step")
                 return {"completed": False, "reason": "unapproved_sorry", "errors": [msg]}
             session.state = "COMPLETE"
             return {"completed": True, "has_sorry": ver.has_sorry, "code": code}
@@ -267,13 +271,46 @@ def run_synthesis_and_repair(
                 ],
             }
 
-        max_header_end = max((rng[1] for rng in header_ranges.values()), default=0)
-        triage = triage_diagnostics(
-            ver.diagnostics,
-            header_end_line=max_header_end,
-            env_resolver=env_resolver,
-            retries_remaining=retries_left,
-        )
+        sorted_ranges = sorted(header_ranges.values(), key=lambda r: r[0])
+        if len(sorted_ranges) <= 1:
+            header_end = sorted_ranges[0][1] if sorted_ranges else 0
+            triage = triage_diagnostics(
+                ver.diagnostics,
+                header_end_line=header_end,
+                env_resolver=env_resolver,
+                retries_remaining=retries_left,
+            )
+        else:
+            # Map each diagnostic to its owning theorem's header_end_line so body errors
+            # in earlier theorems are not misclassified as header violations.
+            combined_items = []
+            for diag in ver.diagnostics:
+                owner_end = 0
+                for h_start, h_end in sorted_ranges:
+                    if diag.line >= h_start:
+                        owner_end = h_end
+                    else:
+                        break
+                # Only treat a diagnostic as inside a locked header when it falls
+                # within that theorem's header span (not its proof body).
+                in_header = any(h_start <= diag.line <= h_end for h_start, h_end in sorted_ranges)
+                diag_header_end = owner_end if in_header else 0
+                per_diag = triage_diagnostics(
+                    [diag],
+                    header_end_line=diag_header_end,
+                    env_resolver=env_resolver,
+                    retries_remaining=retries_left,
+                )
+                combined_items.extend(per_diag.items)
+            has_semantic = any(i.classification == "semantic_error" for i in combined_items)
+            has_guardrail = any(i.classification == "guardrail_violation" for i in combined_items)
+            can_repair = bool(combined_items) and not has_semantic and not has_guardrail
+            triage = TriageSummary(
+                items=combined_items,
+                has_semantic_errors=has_semantic,
+                has_guardrail_violations=has_guardrail,
+                can_auto_repair=can_repair,
+            )
 
         if not triage.can_auto_repair:
             for item in triage.items:
@@ -338,7 +375,7 @@ def run_synthesis_and_repair(
                 any_det_change = True
 
         if not any_det_change:
-            if llm_backend == "none":
+            if choose_backend(llm_backend) == "none":
                 # Cannot synthesize further mechanical repairs offline; escalate cleanly.
                 escalate_semantic_error(
                     session,

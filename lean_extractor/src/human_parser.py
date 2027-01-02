@@ -38,20 +38,27 @@ LATEX_REPLACEMENTS: list[tuple[str, str]] = [
     (r"\geq", "≥"),
     (r"\ge", "≥"),
     (r"\neq", "≠"),
+    (r"\neg", "¬"),
     (r"\ne", "≠"),
     (r"\cdot", "*"),
     (r"\times", "*"),
-    (r"\to", "→"),
     (r"\rightarrow", "→"),
+    (r"\to", "→"),
     (r"\implies", "→"),
     (r"\iff", "↔"),
-    (r"\in", "∈"),
     (r"\notin", "∉"),
+    (r"\in", "∈"),
     (r"\subseteq", "⊆"),
     (r"\subset", "⊂"),
     (r"\land", "∧"),
     (r"\lor", "∨"),
-    (r"\neg", "¬"),
+]
+_LATEX_REPLACEMENT_RES: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(re.escape(src) + (r"(?![a-zA-Z])" if src[-1:].isalpha() else "")),
+        dst,
+    )
+    for src, dst in LATEX_REPLACEMENTS
 ]
 
 # Keywords/tokens we should never treat as free mathematical variables.
@@ -149,8 +156,8 @@ def normalize_math_text(text: str) -> str:
     """Normalize common LaTeX macros into Unicode/Lean-friendly math notation."""
     out = text.strip()
     out = FRAC_RE.sub(r"(\1) / (\2)", out)
-    for src, dst in LATEX_REPLACEMENTS:
-        out = out.replace(src, dst)
+    for pattern, dst in _LATEX_REPLACEMENT_RES:
+        out = pattern.sub(dst, out)
     # Remove single/double dollar delimiters used in inline/display LaTeX.
     out = out.replace("$$", "").replace("$", "")
     # Normalize `·` and whitespace.
