@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import traceback
 import uuid
 from dataclasses import asdict
@@ -118,6 +119,8 @@ class AppContext:
             if default_project_dir is not None
             else None
         )
+        self._sync_lock = threading.RLock()
+        self._cache_lock = threading.RLock()
 
     def session_file(self, session_id: str) -> Path:
         return self.out_root / "sessions" / f"{session_id}.json"
@@ -130,12 +133,27 @@ class AppContext:
         extractor_bin: Path,
         project_dir: Path | None,
         file_text: str,
+        *,
+        mode: str = "standard",
+        backend: str = "",
+        model: str | None = None,
+        style: StyleProfile | None = None,
     ) -> Path:
+        resolved_bin = extractor_bin.expanduser().resolve()
+        try:
+            bin_mtime_ns = resolved_bin.stat().st_mtime_ns
+        except OSError:
+            bin_mtime_ns = 0
         payload = json.dumps(
             {
-                "extractor": str(extractor_bin.expanduser().resolve()),
+                "extractor": str(resolved_bin),
+                "extractor_mtime_ns": bin_mtime_ns,
                 "project": str(project_dir.expanduser().resolve()) if project_dir is not None else "",
                 "text": file_text,
+                "mode": mode,
+                "backend": backend,
+                "model": model or "",
+                "style": asdict(style) if style is not None else {},
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -338,117 +356,134 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                         return
                     ebin = default_extract_bin()
                     if not ebin.exists():
+                        if temp_path is not None:
+                            temp_path.unlink(missing_ok=True)
                         self._send_json(503, {"error": f"Lean extractor binary not built at `{ebin}`."})
                         return
-                    text = source if isinstance(source, str) else (lpath.read_text(encoding="utf-8") if lpath.exists() else "")
-                    explicit_pdir_raw = body.get("project_dir")
-                    explicit_pdir = (
-                        Path(str(explicit_pdir_raw).strip()).expanduser()
-                        if explicit_pdir_raw and str(explicit_pdir_raw).strip()
-                        else ctx.default_project_dir
-                    )
-                    pdir = resolve_project_dir(
-                        lean_file=lpath,
-                        source_text=text,
-                        explicit_project_dir=explicit_pdir,
-                    )
-                    cache_file = ctx.extract_cache_file(ebin, pdir, text) if ctx.extract_cache_enabled else None
-                    if cache_file is not None:
-                        try:
-                            cached_payload = json.loads(cache_file.read_text(encoding="utf-8"))
-                            if isinstance(cached_payload, dict):
-                                self._send_json(200, cached_payload)
-                                if temp_path is not None:
-                                    temp_path.unlink(missing_ok=True)
-                                return
-                        except (OSError, json.JSONDecodeError):
-                            pass
-                    extract_timeout = 180 if (pdir is not None or uses_mathlib(text)) else 30
                     try:
-                        if os.name == "nt":
-                            raise RuntimeError("Native Lean extractor is unavailable on this Windows runtime")
-                        raw = run_extractor(ebin, lpath, project_dir=pdir, timeout=extract_timeout)
-                    except Exception as exc:
-                        if uses_mathlib(text):
-                            raw = annotate_missing_mathlib_diagnostics(
-                                {
-                                    "file": str(lpath),
-                                    "theorems": [],
-                                    "steps": [],
-                                    "diagnostics": [
-                                        {
-                                            "severity": "error",
-                                            "line": 1,
-                                            "col": 0,
-                                            "message": f"Failed to elaborate Mathlib file: {exc}",
-                                        }
-                                    ],
-                                },
+                        text = source if isinstance(source, str) else (lpath.read_text(encoding="utf-8") if lpath.exists() else "")
+                        mode = str(body.get("mode", "standard"))
+                        backend = str(body.get("backend", ctx.default_llm_backend))
+                        model = body.get("model")
+                        style_profile = ctx.load_style()
+                        explicit_pdir_raw = body.get("project_dir")
+                        explicit_pdir = (
+                            Path(str(explicit_pdir_raw).strip()).expanduser()
+                            if explicit_pdir_raw and str(explicit_pdir_raw).strip()
+                            else ctx.default_project_dir
+                        )
+                        pdir = resolve_project_dir(
+                            lean_file=lpath,
+                            source_text=text,
+                            explicit_project_dir=explicit_pdir,
+                        )
+                        cache_file = (
+                            ctx.extract_cache_file(
+                                ebin,
+                                pdir,
                                 text,
-                                project_dir=pdir,
+                                mode=mode,
+                                backend=backend,
+                                model=model,
+                                style=style_profile,
                             )
-                        else:
-                            theorem_matches = list(re.finditer(
-                                r"(?ms)^\s*(?:theorem|lemma)\s+(\w+)\s*(.*?)\s*:=\s*(?:by\s*)?([^\n}]*)",
-                                text,
-                            ))
-                            theorems = []
-                            steps = []
-                            for index, match in enumerate(theorem_matches, start=1):
-                                name = match.group(1)
-                                header = match.group(2).strip()
-                                body_text = match.group(3).strip()
-                                conclusion = ""
-                                if ":" in header:
-                                    conclusion = header.rsplit(":", 1)[-1].strip()
-                                theorems.append({
-                                    "name": name,
-                                    "type": f"{name} {header}".strip(),
-                                    "hypotheses": [],
-                                    "conclusion": conclusion,
-                                    "axioms_used": [],
-                                    "has_sorry": False,
-                                })
-                                if body_text:
-                                    steps.append({
-                                        "kind": "tactic",
-                                        "tactic": body_text,
-                                        "span": {"start_line": text[:match.start()].count("\n") + 1, "start_col": 0, "end_line": text[:match.start()].count("\n") + 1, "end_col": len(body_text)},
-                                        "goals_before": [],
-                                        "goals_after": [],
-                                    })
-                            raw = {
-                                "file": str(lpath),
-                                "theorems": theorems,
-                                "steps": steps,
-                                "diagnostics": [{"severity": "warning", "line": 0, "col": 0, "message": f"Native Lean extractor unavailable; deterministic fallback used: {exc}"}],
-                            }
-                    ir_dict = proof_ir_to_dict(build_proof_ir(raw))
-                    lowered_dict = asdict(lower_proof_ir(ir_dict))
-                    mode = str(body.get("mode", "standard"))
-                    backend = str(body.get("backend", ctx.default_llm_backend))
-                    structured, md, report, used_fallback = refine_proof(
-                        lowered_dict, ctx.load_style(), mode=mode, backend=backend, model=body.get("model")
-                    )
-                    payload = {
-                        "ir": ir_dict,
-                        "lowered": lowered_dict,
-                        "refined": structured,
-                        "markdown": md,
-                        "used_fallback": used_fallback,
-                        "validation": asdict(report),
-                    }
-                    if cache_file is not None:
+                            if ctx.extract_cache_enabled
+                            else None
+                        )
+                        if cache_file is not None:
+                            try:
+                                cached_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                                if isinstance(cached_payload, dict):
+                                    self._send_json(200, cached_payload)
+                                    return
+                            except (OSError, json.JSONDecodeError):
+                                pass
+                        extract_timeout = 180 if (pdir is not None or uses_mathlib(text)) else 30
                         try:
-                            cache_file.parent.mkdir(parents=True, exist_ok=True)
-                            temporary = cache_file.with_suffix(".tmp")
-                            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-                            temporary.replace(cache_file)
-                        except OSError:
-                            pass
-                    self._send_json(200, payload)
-                    if temp_path is not None:
-                        temp_path.unlink(missing_ok=True)
+                            if os.name == "nt":
+                                raise RuntimeError("Native Lean extractor is unavailable on this Windows runtime")
+                            raw = run_extractor(ebin, lpath, project_dir=pdir, timeout=extract_timeout)
+                        except Exception as exc:
+                            if uses_mathlib(text):
+                                raw = annotate_missing_mathlib_diagnostics(
+                                    {
+                                        "file": str(lpath),
+                                        "theorems": [],
+                                        "steps": [],
+                                        "diagnostics": [
+                                            {
+                                                "severity": "error",
+                                                "line": 1,
+                                                "col": 0,
+                                                "message": f"Failed to elaborate Mathlib file: {exc}",
+                                            }
+                                        ],
+                                    },
+                                    text,
+                                    project_dir=pdir,
+                                )
+                            else:
+                                theorem_matches = list(re.finditer(
+                                    r"(?ms)^\s*(?:theorem|lemma)\s+(\w+)\s*(.*?)\s*:=\s*(?:by\s*)?([^\n}]*)",
+                                    text,
+                                ))
+                                theorems = []
+                                steps = []
+                                for index, match in enumerate(theorem_matches, start=1):
+                                    name = match.group(1)
+                                    header = match.group(2).strip()
+                                    body_text = match.group(3).strip()
+                                    conclusion = ""
+                                    if ":" in header:
+                                        conclusion = header.rsplit(":", 1)[-1].strip()
+                                    theorems.append({
+                                        "name": name,
+                                        "type": f"{name} {header}".strip(),
+                                        "hypotheses": [],
+                                        "conclusion": conclusion,
+                                        "axioms_used": [],
+                                        "has_sorry": False,
+                                    })
+                                    if body_text:
+                                        steps.append({
+                                            "kind": "tactic",
+                                            "tactic": body_text,
+                                            "span": {"start_line": text[:match.start()].count("\n") + 1, "start_col": 0, "end_line": text[:match.start()].count("\n") + 1, "end_col": len(body_text)},
+                                            "goals_before": [],
+                                            "goals_after": [],
+                                        })
+                                raw = {
+                                    "file": str(lpath),
+                                    "theorems": theorems,
+                                    "steps": steps,
+                                    "diagnostics": [{"severity": "warning", "line": 0, "col": 0, "message": f"Native Lean extractor unavailable; deterministic fallback used: {exc}"}],
+                                }
+                        ir_dict = proof_ir_to_dict(build_proof_ir(raw))
+                        lowered_dict = asdict(lower_proof_ir(ir_dict))
+                        structured, md, report, used_fallback = refine_proof(
+                            lowered_dict, style_profile, mode=mode, backend=backend, model=model
+                        )
+                        payload = {
+                            "ir": ir_dict,
+                            "lowered": lowered_dict,
+                            "refined": structured,
+                            "markdown": md,
+                            "used_fallback": used_fallback,
+                            "validation": asdict(report),
+                        }
+                        if cache_file is not None:
+                            with ctx._cache_lock:
+                                try:
+                                    cache_file.parent.mkdir(parents=True, exist_ok=True)
+                                    temporary = cache_file.with_name(f"{cache_file.name}.{uuid.uuid4().hex}.tmp")
+                                    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                                    temporary.replace(cache_file)
+                                except OSError:
+                                    pass
+                        self._send_json(200, payload)
+                    finally:
+                        if temp_path is not None:
+                            temp_path.unlink(missing_ok=True)
                     return
 
                 # --- Phase 2 & 3 ---
@@ -706,119 +741,127 @@ def make_handler(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 if m_edit:
                     wid = m_edit.group(1)
                     wfile = ctx.workspace_file(wid)
-                    if not wfile.exists():
-                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
-                        return
-                    ws = SyncWorkspace.load(wfile)
-                    expected = body.get("expected_sync_version")
-                    if expected is not None and int(expected) != ws.sync_version:
-                        self._send_json(
-                            409,
-                            {
-                                "error": "Optimistic concurrency conflict: stale sync_version.",
-                                "current_sync_version": ws.sync_version,
-                            },
-                        )
-                        return
-                    side = str(body.get("side", ""))
-                    text = str(body.get("text", ""))
-                    backend = str(body.get("backend", ctx.default_llm_backend))
-                    if side == "lean":
-                        apply_lean_edit(
-                            ws,
-                            text,
-                            llm_backend=backend,
-                            model=body.get("model"),
-                            profile=ctx.load_style(),
-                            lean_backend=None if body.get("skip_verify") else ctx.lean_backend,
-                        )
-                    elif side == "human":
-                        apply_human_edit(
-                            ws,
-                            text,
-                            llm_backend=backend,
-                            model=body.get("model"),
-                            profile=ctx.load_style(),
-                            env_resolver=ctx.env_resolver,
-                            include_body_gaps=bool(body.get("include_body_gaps", False)),
-                        )
-                    else:
-                        self._send_json(400, {"error": "`side` must be `'human'` or `'lean'`."})
-                        return
-                    ws.save(wfile)
-                    self._send_json(200, ws.to_dict())
+                    with ctx._sync_lock:
+                        if not wfile.exists():
+                            self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                            return
+                        ws = SyncWorkspace.load(wfile)
+                        expected = body.get("expected_sync_version")
+                        if expected is not None and int(expected) != ws.sync_version:
+                            self._send_json(
+                                409,
+                                {
+                                    "error": "Optimistic concurrency conflict: stale sync_version.",
+                                    "current_sync_version": ws.sync_version,
+                                },
+                            )
+                            return
+                        side = str(body.get("side", ""))
+                        text = str(body.get("text", ""))
+                        backend = str(body.get("backend", ctx.default_llm_backend))
+                        if side == "lean":
+                            apply_lean_edit(
+                                ws,
+                                text,
+                                llm_backend=backend,
+                                model=body.get("model"),
+                                profile=ctx.load_style(),
+                                lean_backend=None if body.get("skip_verify") else ctx.lean_backend,
+                            )
+                        elif side == "human":
+                            apply_human_edit(
+                                ws,
+                                text,
+                                llm_backend=backend,
+                                model=body.get("model"),
+                                profile=ctx.load_style(),
+                                env_resolver=ctx.env_resolver,
+                                include_body_gaps=bool(body.get("include_body_gaps", False)),
+                            )
+                        else:
+                            self._send_json(400, {"error": "`side` must be `'human'` or `'lean'`."})
+                            return
+                        ws.save(wfile)
+                        payload = ws.to_dict()
+                    self._send_json(200, payload)
                     return
 
                 m_res = re.match(r"^/api/sync/([^/]+)/resolve$", path)
                 if m_res:
                     wid = m_res.group(1)
                     wfile = ctx.workspace_file(wid)
-                    if not wfile.exists():
-                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
-                        return
-                    ws = SyncWorkspace.load(wfile)
-                    if body.get("conflict_id"):
-                        resolve_conflict(
-                            ws,
-                            str(body["conflict_id"]),
-                            str(body.get("resolution", "keep_lean")),
-                            manual_human=body.get("manual_human"),
-                            manual_lean=body.get("manual_lean"),
-                            llm_backend=str(body.get("backend", ctx.default_llm_backend)),
-                            model=body.get("model"),
-                            profile=ctx.load_style(),
-                        )
-                    elif body.get("gap_id"):
-                        resolve_sync_gap(
-                            ws,
-                            str(body["gap_id"]),
-                            body.get("answer", ""),
-                            env_resolver=ctx.env_resolver,
-                            include_body_gaps=bool(body.get("include_body_gaps", False)),
-                        )
-                    else:
-                        self._send_json(400, {"error": "Provide either `conflict_id` or `gap_id`."})
-                        return
-                    ws.save(wfile)
-                    self._send_json(200, ws.to_dict())
+                    with ctx._sync_lock:
+                        if not wfile.exists():
+                            self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                            return
+                        ws = SyncWorkspace.load(wfile)
+                        if body.get("conflict_id"):
+                            resolve_conflict(
+                                ws,
+                                str(body["conflict_id"]),
+                                str(body.get("resolution", "keep_lean")),
+                                manual_human=body.get("manual_human"),
+                                manual_lean=body.get("manual_lean"),
+                                llm_backend=str(body.get("backend", ctx.default_llm_backend)),
+                                model=body.get("model"),
+                                profile=ctx.load_style(),
+                            )
+                        elif body.get("gap_id"):
+                            resolve_sync_gap(
+                                ws,
+                                str(body["gap_id"]),
+                                body.get("answer", ""),
+                                env_resolver=ctx.env_resolver,
+                                include_body_gaps=bool(body.get("include_body_gaps", False)),
+                            )
+                        else:
+                            self._send_json(400, {"error": "Provide either `conflict_id` or `gap_id`."})
+                            return
+                        ws.save(wfile)
+                        payload = ws.to_dict()
+                    self._send_json(200, payload)
                     return
 
                 m_rb = re.match(r"^/api/sync/([^/]+)/rollback$", path)
                 if m_rb:
                     wid = m_rb.group(1)
                     wfile = ctx.workspace_file(wid)
-                    if not wfile.exists():
-                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
-                        return
-                    ws = SyncWorkspace.load(wfile)
-                    rollback_workspace(ws, int(body["target_sync_version"]))
-                    ws.save(wfile)
-                    self._send_json(200, ws.to_dict())
+                    with ctx._sync_lock:
+                        if not wfile.exists():
+                            self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                            return
+                        ws = SyncWorkspace.load(wfile)
+                        rollback_workspace(ws, int(body["target_sync_version"]))
+                        ws.save(wfile)
+                        payload = ws.to_dict()
+                    self._send_json(200, payload)
                     return
 
                 m_ss = re.match(r"^/api/sync/([^/]+)/style-suggestion$", path)
                 if m_ss:
                     wid = m_ss.group(1)
                     wfile = ctx.workspace_file(wid)
-                    if not wfile.exists():
-                        self._send_json(404, {"error": f"Workspace `{wid}` not found."})
-                        return
-                    ws = SyncWorkspace.load(wfile)
-                    sid = str(body.get("suggestion_id", ""))
-                    action = str(body.get("action", "dismiss"))
-                    sug = next((s for s in ws.style_suggestions if s.suggestion_id == sid), None)
-                    if sug is None:
-                        self._send_json(404, {"error": f"Style suggestion `{sid}` not found."})
-                        return
-                    if action == "accept":
-                        profile = ctx.load_style()
-                        apply_rule_override(profile, f"{sug.rule_key}={sug.suggested_value}")
-                        save_profile(profile, ctx.style_path, root=ctx.out_root)
-                        sug.status = "accepted"
-                    else:
-                        sug.status = "dismissed"
-                    ws.save(wfile)
-                    self._send_json(200, {"workspace": ws.to_dict(), "style": asdict(ctx.load_style())})
+                    with ctx._sync_lock:
+                        if not wfile.exists():
+                            self._send_json(404, {"error": f"Workspace `{wid}` not found."})
+                            return
+                        ws = SyncWorkspace.load(wfile)
+                        sid = str(body.get("suggestion_id", ""))
+                        action = str(body.get("action", "dismiss"))
+                        sug = next((s for s in ws.style_suggestions if s.suggestion_id == sid), None)
+                        if sug is None:
+                            self._send_json(404, {"error": f"Style suggestion `{sid}` not found."})
+                            return
+                        if action == "accept":
+                            profile = ctx.load_style()
+                            apply_rule_override(profile, f"{sug.rule_key}={sug.suggested_value}")
+                            save_profile(profile, ctx.style_path, root=ctx.out_root)
+                            sug.status = "accepted"
+                        else:
+                            sug.status = "dismissed"
+                        ws.save(wfile)
+                        payload = {"workspace": ws.to_dict(), "style": asdict(ctx.load_style())}
+                    self._send_json(200, payload)
                     return
 
                 self._send_json(404, {"error": f"Unknown endpoint: POST {path}"})

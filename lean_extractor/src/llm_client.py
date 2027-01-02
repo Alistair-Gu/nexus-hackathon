@@ -118,7 +118,7 @@ def call_gemini(
     chosen_model = model or os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{chosen_model}:generateContent?key={api_key}"
+        f"{chosen_model}:generateContent"
     )
     gen_config: dict[str, Any] = {"temperature": temperature}
     if json_mode:
@@ -130,7 +130,10 @@ def call_gemini(
     }
     resp = _post_json(
         url,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         body=payload,
         timeout=timeout,
     )
