@@ -1655,8 +1655,8 @@ theorem double_zero (n : Nat) :
     const mathPattern = /(\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g;
     const mathSegmentPattern = /^(?:\$\$[\s\S]*\$\$|\$[^$\n]+\$|\\\([\s\S]*\\\)|\\\[[\s\S]*\\\])$/;
     return text.split(mathPattern).map((part) => {
-      if (mathSegmentPattern.test(part)) return part;
-      return part
+      if (mathSegmentPattern.test(part)) return escapeHtml(part);
+      return escapeHtml(part)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
@@ -1865,7 +1865,7 @@ theorem double_zero (n : Nat) :
     $("#syncAlertCount").textContent = String(alerts.length);
     $("#syncAlerts").innerHTML = latest.length ? latest.slice(0, 12).map((alert) => `
       <article class="sync-alert severity-${escapeHtml(alert.severity)}">
-        <strong>${escapeHtml(alert.code.replaceAll("_", " "))}${alert.theorem_name ? ` · ${escapeHtml(alert.theorem_name)}` : ""}</strong>
+        <strong>${escapeHtml(String(alert.code || "").replaceAll("_", " "))}${alert.theorem_name ? ` · ${escapeHtml(alert.theorem_name)}` : ""}</strong>
         <p>${escapeHtml(alert.message)}</p>
       </article>
     `).join("") : `<p class="sync-empty-state">${escapeHtml(translateText("No proof integrity alerts."))}</p>`;

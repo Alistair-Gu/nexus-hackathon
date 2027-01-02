@@ -15,9 +15,12 @@ LEAN_DECL_HEAD_RE = re.compile(
     re.MULTILINE,
 )
 
-# Matches Markdown headings (`## Theorem \`name\`...` or `## name`) or LaTeX `\begin{theorem}[name]`.
+# Matches Markdown theorem headings (`## Theorem \`name\`...`, `### Lemma \`name\`...`, or `## name`)
+# or LaTeX `\begin{theorem}[name]`. Subheadings like `### Proof` or `#### Note` do not split blocks.
 MD_THM_HEAD_RE = re.compile(
-    r"^(?:##+\s*(?:Theorem\s+)?`?([a-zA-Z_][a-zA-Z0-9_']*)`?.*|\\begin\{theorem\}(?:\[([^\]]+)\])?.*)$",
+    r"^(?:##+\s*(?:Theorem|Lemma|Proposition|Claim)\s+`?([a-zA-Z_][a-zA-Z0-9_']*)`?.*"
+    r"|##\s+`?([a-zA-Z_][a-zA-Z0-9_']*)`?(?:\s*[:—-].*)?$"
+    r"|\\begin\{theorem\}(?:\[([^\]]+)\])?.*)$",
     re.MULTILINE,
 )
 
@@ -95,7 +98,7 @@ def _split_lean_header_body(block_text: str) -> tuple[str, str]:
         elif depth == 0 and block_text[i : i + 2] == ":=":
             header = block_text[:i].rstrip()
             body = block_text[i + 2 :].strip()
-            if body.startswith("by"):
+            if re.match(r"^by\b", body):
                 body = body[2:].strip()
             return header, body
         i += 1
@@ -160,7 +163,7 @@ def split_human_theorems(human_text: str) -> list[HumanBlock]:
         raw_slice = human_text[start:end]
         trimmed_end = start + len(raw_slice.rstrip())
         text = human_text[start:trimmed_end]
-        name = (m.group(1) or m.group(2) or f"draft_thm_{idx + 1}").strip().replace("\\_", "_")
+        name = (m.group(1) or m.group(2) or m.group(3) or f"draft_thm_{idx + 1}").strip().replace("\\_", "_")
         blocks.append(
             HumanBlock(
                 name=name,

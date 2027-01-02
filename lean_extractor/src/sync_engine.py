@@ -311,6 +311,8 @@ def apply_lean_edit(
     skipped = 0
     updated = 0
     updated_human = ws.human_text
+    verification_result = None
+    any_verification_failed = False
 
     for delta in deltas:
         link = _link_by_name(ws, delta.name)
@@ -397,15 +399,22 @@ def apply_lean_edit(
                 delta.name,
             )
 
-        # Optional live Lean verification on the updated theorem file.
+        # Optional live Lean verification on the updated theorem file (run once per edit).
         if lean_backend is not None:
-            ver = lean_backend.verify_code(new_lean_text, filename="SyncCheck.lean", project_dir=Path(ws.project_dir) if ws.project_dir else None)
-            lean_checks += 1
-            if not ver.success:
-                err_msg = "\n".join(d.message for d in ver.diagnostics if d.severity == "error")
+            if verification_result is None:
+                verification_result = lean_backend.verify_code(
+                    new_lean_text,
+                    filename="SyncCheck.lean",
+                    project_dir=Path(ws.project_dir) if ws.project_dir else None,
+                )
+                lean_checks += 1
+            if not verification_result.success:
+                err_msg = "\n".join(d.message for d in verification_result.diagnostics if d.severity == "error")
                 _add_alert(ws, "verification_error", "error", f"Lean error in `{delta.name}`: {err_msg}", delta.name)
                 if link is not None:
                     link.status = "verification_failed"
+                any_verification_failed = True
+                continue
 
         # Incrementally re-translate ONLY this changed/added theorem.
         h_text, calls = _translate_single_lean_block(
@@ -429,14 +438,13 @@ def apply_lean_edit(
         link.base_lean_hash = new_lb.semantic_hash
         link.base_header_hash = new_lb.header_hash
         link.base_human_hash = new_hb.semantic_hash if new_hb else hash_human_semantic(h_text)
-        if link.status != "verification_failed":
-            link.status = "synced"
+        link.status = "synced"
         link.last_synced_at = utc_now_iso()
         updated += 1
 
     ws.lean_text = new_lean_text
     ws.human_text = updated_human
-    if not any(c.status == "open" for c in ws.conflicts):
+    if not any_verification_failed and not any(c.status == "open" for c in ws.conflicts):
         ws.base_lean_text = new_lean_text
         ws.base_human_text = updated_human
 
